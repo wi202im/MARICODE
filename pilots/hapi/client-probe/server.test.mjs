@@ -12,6 +12,11 @@ test('proxy is limited to one test session and relative file reads',()=>{
   assert.equal(allowedRoute('POST',url(`/api/sessions/${id}/permissions/tool%2Frequest/approve`),id),false);
   assert.equal(allowedRoute('POST',url(`/api/sessions/${id}/permissions/x/approve/extra`),id),false);
 });
+test('HAPI 0.37 Codex async question ids reach the permission route; path-changing encodings do not',()=>{
+  const question=encodeURIComponent('codex-async-question:'+JSON.stringify(['01a1b1c7-8bf5-71b0-8c7f-97e449ccf197',JSON.stringify(['request_user_input_async','msg_1',0])]));
+  for(const action of ['approve','deny'])assert.equal(allowedRoute('POST',url(`/api/sessions/${id}/permissions/${question}/${action}`),id),true);
+  for(const bad of ['a%2Fb','a%2fb','%2E%2E','a%00b','a%2','a%zz'])assert.equal(allowedRoute('POST',url(`/api/sessions/${id}/permissions/${bad}/deny`),id),false,bad);
+});
 test('no implicit Hub credentials; cross-origin mutation never reaches upstream',async t=>{
   let count=0;
   const upstream=http.createServer((req,res)=>{count++;res.setHeader('Content-Type','application/json');res.end('{"ok":true}');});

@@ -6,7 +6,7 @@ import {supportedChatCommands,chatCommandName,chatCommandSupported} from './comm
 import {bindComposerEnter} from './composer-input.mjs';
 import {createClaudeImportPanel,createImportedHistory} from './claude-import-ui.mjs';
 import {createQuitFlow} from './quit-flow.mjs';
-import {requestQuestions,questionDecision} from './questions.mjs';
+import {requestQuestions,questionDecision,replayedQuestionIds} from './questions.mjs';
 import {questionForm} from './question-form.mjs';
 import {createAttachmentComposer} from './attachment-composer.mjs';
 import {fitPreviews} from './attachments.mjs';
@@ -216,12 +216,34 @@ function renderWorkflow(){
     if(isQuestion)title.textContent='답변이 필요합니다';
     card.append(title);if(questions){const key=sessionId+':'+id+':'+requestSnapshot(request);if(!questionDrafts.has(key))questionDrafts.set(key,{});card.append(questionForm(questions,questionDrafts.get(key),!!session?.resumeUnconfirmed||busy||!connected||!session?.active||!!permissionActions?.pending,answers=>{questionDecision(session.metadata.flavor,request,answers);void decidePermission(id,request,'approve','once',answers);},notice,()=>void decidePermission(id,request,'deny','once')));}else card.append(summary);const preview=renderEdit(request.arguments);if(preview)card.append(preview);card.append(detail,buttons,note);return card;
   });
-  $('permission-list').replaceChildren(...nodes);
+  // Old Codex async questions re-registered on resume are folded together so they cannot bury current requests.
+  const ids=Object.keys(requests),replayed=new Set(replayedQuestionIds(session?.metadata?.flavor,requests)),current=nodes.filter((_,i)=>!replayed.has(ids[i]));
+  if(replayed.size){
+   const group=document.createElement('details');group.className='replayed-questions';group.dataset.requestId='replayed-questions';group.open=expanded.has('replayed-questions');
+   const heading=document.createElement('summary');heading.textContent=`이전 질문 ${replayed.size}건 · 세션을 다시 열 때 기록에서 다시 나타났습니다`;
+   const note=document.createElement('p');note.className='permission-note';note.textContent='이미 답했거나 지난 질문일 수 있습니다. 필요한 질문만 펼쳐 답하고 나머지는 닫으세요. 닫기는 질문마다 거절로 전달되며 진행 중인 작업을 멈추지 않습니다.';
+   const dismiss=document.createElement('button');dismiss.type='button';dismiss.textContent=`이전 질문 모두 닫기 (${replayed.size}건)`;
+   dismiss.disabled=!!session?.resumeUnconfirmed||busy||!connected||!session?.active||!!permissionActions?.pending;
+   dismiss.onclick=()=>void dismissReplayedQuestions([...replayed]);
+   group.append(heading,note,dismiss,...nodes.filter((_,i)=>replayed.has(ids[i])));current.unshift(group);
+  }
+  $('permission-list').replaceChildren(...current);
   }
   // Only the older single-page layout keeps a separate tool list; the workspace shows tools inline in the chat.
   if($('tools')){const opened=new Set([...$('tools').querySelectorAll('details[open]')].map(x=>x.dataset.callId));
   const tools=toolViews(messages).map(tool=>renderTool(tool,opened.has(tool.id),session?.metadata?.path));
   $('tools').replaceChildren(...tools);$('tools-empty').hidden=tools.length>0;}
+}
+// Each listed question gets its own confirmed deny; stop at the first one that did not resolve.
+async function dismissReplayedQuestions(ids){
+ const owner=sessionId;
+ for(const [index,id] of ids.entries()){
+  if(sessionId!==owner)return;
+  const request=session?.agentState?.requests?.[id];if(!request)continue;
+  await decidePermission(id,request,'deny','once');
+  if(sessionId===owner&&session?.agentState?.requests?.[id]){notice(`이전 질문 ${index}건을 닫았습니다. 나머지는 상태를 확인한 뒤 다시 닫아 주세요. 자동으로 다시 보내지 않습니다.`);return;}
+ }
+ if(sessionId===owner)notice('이전 질문을 모두 닫았습니다.');
 }
 async function decidePermission(id,request,action,scope,answers){
   if(busy||!connected||permissionActions?.pending)return;

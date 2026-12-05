@@ -18,3 +18,11 @@ export function questionDecision(engine,request,answers){
  }
  return {decision:'approved',answers:result};
 }
+// HAPI 0.37.2 re-registers every async question found in a resumed Codex thread unless the reply carried its 0.37 marker,
+// so answers given before the upgrade come back as pending requests. Their createdAt is the original question time.
+// Group only non-blocking Codex async questions older than an hour; each still uses the normal per-request decision.
+export const replayedQuestionAgeMs=3600000;
+export function replayedQuestionIds(engine,requests,now=Date.now()){
+ if(engine!=='codex')return [];
+ return Object.entries(requests??{}).filter(([id,r])=>id.startsWith('codex-async-question:')&&r?.tool==='request_user_input'&&r.arguments?.isBlocking===false&&Number.isFinite(r.createdAt)&&now-r.createdAt>replayedQuestionAgeMs).sort((a,b)=>a[1].createdAt-b[1].createdAt).map(([id])=>id);
+}

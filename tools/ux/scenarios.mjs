@@ -151,6 +151,12 @@ export const scenarios=[
   ['질문 카드의 버튼은 제출 하나',async ui=>{const b=await ui.evaluate("[...document.querySelectorAll('.permission-card button')].filter(e=>e.offsetParent).map(e=>e.textContent.trim()).join(',')");if(b!=='제출')throw Error('보이는 버튼: '+b);return {changes:1};}],
   ['답하지 않고 거절 고르기',ui=>ui.click('답하지 않고 거절')],['제출',ui=>ui.click('.question-submit')],
   ['거절이 전달됨',async ui=>{for(let t=0;t<20;t++){if(await ui.evaluate("document.body.innerText.includes('거절을 전달했습니다')"))return {changes:1};await ui.wait(200);}throw Error('거절 전달 안내가 보이지 않음');}]]},
+ {name:'되살아난 이전 질문 정리',goal:'세션을 다시 열 때 기록에서 다시 나타난 오래된 질문을 한 번에 닫고, 지금 질문은 남긴다',session:ids.replayed,steps:[
+  ['이전 질문은 접힌 묶음, 지금 질문은 바로 보임',async ui=>{await ui.expectVisible('.replayed-questions',4000);
+   const r=JSON.parse(await ui.evaluate("JSON.stringify([document.querySelector('.replayed-questions>summary').textContent,document.querySelector('.replayed-questions').open,[...document.querySelectorAll('#permission-list>.permission-card')].length])"));
+   if(!r[0].startsWith('이전 질문 3건')||r[1]!==false||r[2]!==1)throw Error('표시: '+JSON.stringify(r));return {changes:1};}],
+  ['이전 질문 모두 닫기',async ui=>{await ui.click('.replayed-questions>summary');return ui.click('.replayed-questions>button');}],
+  ['이전 질문만 닫히고 지금 질문은 남음',async ui=>{for(let t=0;t<40;t++){const r=JSON.parse(await ui.evaluate("JSON.stringify([!!document.querySelector('.replayed-questions'),document.querySelectorAll('#permission-list>.permission-card').length,document.body.innerText.includes('이전 질문을 모두 닫았습니다')])"));if(!r[0]&&r[1]===1&&r[2])return {changes:1};await ui.wait(250);}throw Error('정리 후 상태가 다름');}]]},
  {name:'종료된 Codex 세션의 모델 바꾸기',goal:'목록이 없으면 이유와 재개 버튼을 보고, 눌러서 실제 목록을 불러온다',session:ids.codex,steps:[
   ['세션이 종료된 상태로 모델 선택 열기',async ui=>{globalThis.uxCodexEnded=true;await ui.evaluate("location.reload();true");await ui.wait(800);await ui.login();await ui.wait(1500);await ui.click('#model-chip');await ui.expectVisible('#model-list-action',4000);
    const r=JSON.parse(await ui.evaluate("JSON.stringify([document.getElementById('model-list-action').textContent,document.getElementById('setting-model').textContent,document.getElementById('apply-model').disabled])"));

@@ -51,7 +51,7 @@ export function allowedRoute(method,url,sessionId) {
     if(p.endsWith('/file')||p.endsWith('/file-link')||p.endsWith('/directory')){try{relativePath(url.searchParams.get('path')??'');}catch{return false;}}
     return true;
   }
-  if(method==='POST'&&p.startsWith(base+'/permissions/')&&/^\/api\/sessions\/[^/]+\/permissions\/(?:[A-Za-z0-9_-]|%3[Aa]|%23|:)+\/(approve|deny)$/.test(p))return true;
+  if(method==='POST'&&p.startsWith(base+'/permissions/')&&/^\/api\/sessions\/[^/]+\/permissions\/(?:[A-Za-z0-9_:-]|%(?![2][FfEe]|00)[0-9A-Fa-f]{2})+\/(approve|deny)$/.test(p))return true;
   // Queued (not yet delivered) messages: cancel, or steer into the running Codex turn. HAPI refuses delivered ones.
   if(p!==base+'/messages/queued-state'&&/^\/messages\/[A-Za-z0-9_-]{1,80}(\/steer)?$/.test(p.slice(base.length))&&p.startsWith(base+'/messages/')&&!url.search)return p.endsWith('/steer')?method==='POST':method==='DELETE';
   return method==='POST'&&['/messages','/messages/queued-state','/resume','/archive','/upload','/fork','/abort'].some(x=>p===base+x);
@@ -572,7 +572,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
         finally{if(changing)settingLocks.delete(id);}
         return;
       }
-      const permission=/^\/api\/sessions\/([^/]+)\/permissions\/((?:[A-Za-z0-9_-]|%3[Aa]|%23|:)+)\/(approve|deny)$/.exec(u.pathname);
+      const permission=/^\/api\/sessions\/([^/]+)\/permissions\/((?:[A-Za-z0-9_:-]|%(?![2][FfEe]|00)[0-9A-Fa-f]{2})+)\/(approve|deny)$/.exec(u.pathname);
       if(permission){
         const reject=(status,error)=>res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:true,error}));
         const payload=JSON.parse(body.toString());

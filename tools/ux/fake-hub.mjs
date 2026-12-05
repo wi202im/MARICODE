@@ -3,8 +3,8 @@ import http from 'node:http';
 import {readFile,readdir,stat,mkdir,writeFile} from 'node:fs/promises';
 import {join,relative,resolve} from 'node:path';
 
-export const ids={claude:'11111111-1111-4111-8111-111111111111',codex:'22222222-2222-4222-8222-222222222222',busy:'33333333-3333-4333-8333-333333333333',question:'44444444-4444-4444-8444-444444444444'};
-export const sessionList=[{id:ids.claude,label:'파일 뷰어 탭 만들기'},{id:ids.codex,label:'결제 API 리팩터링'},{id:ids.busy,label:'릴리스 노트 정리'},{id:ids.question,label:'배포 방식 정하기'}];
+export const ids={claude:'11111111-1111-4111-8111-111111111111',codex:'22222222-2222-4222-8222-222222222222',busy:'33333333-3333-4333-8333-333333333333',question:'44444444-4444-4444-8444-444444444444',replayed:'55555555-5555-4555-8555-555555555555'};
+export const sessionList=[{id:ids.claude,label:'파일 뷰어 탭 만들기'},{id:ids.codex,label:'결제 API 리팩터링'},{id:ids.busy,label:'릴리스 노트 정리'},{id:ids.question,label:'배포 방식 정하기'},{id:ids.replayed,label:'오래된 Codex 작업 재개'}];
 
 export async function createProject(root){
  const files={'src/app.mjs':"import {open} from './file-viewer.mjs';\nexport function start(){\n  open('README.md');\n}\n",'src/file-viewer.mjs':"// Center file tabs\nconst maxTabs=12;\nexport function open(path){ return path; }\n",
@@ -40,10 +40,13 @@ export async function startFakeHub({project,port=0}){
  const hits=[],sent=new Map(),posted=[];let queued=new Set(['queued-1']);
  const text=async req=>{let b='';for await(const c of req)b+=c;return b;};
  let question={q1:{tool:'AskUserQuestion',arguments:{questions:[{question:'어디에 배포할까요?',header:'배포',multiSelect:false,options:[{label:'스테이징',description:'먼저 확인'},{label:'운영'}]}]},createdAt:Date.now()}};
- const flavor=id=>id===ids.codex?'codex':'claude';
+ // HAPI 0.37.2 resume re-registers old Codex async questions; one fresh question was asked in this run.
+ const asyncQuestion=(item,title,createdAt)=>[`codex-async-question:${JSON.stringify(['ux-thread',JSON.stringify(['request_user_input_async',item,0])])}`,{tool:'request_user_input',toolCallId:'x',createdAt,arguments:{isBlocking:false,questions:[{id:JSON.stringify(['request_user_input_async',item,0]),question:title,isOther:true,options:[{label:'예',description:''},{label:'아니요',description:''}]}]}}];
+ const replayed=Object.fromEntries([asyncQuestion('old-1','지난주 배포를 진행할까요?',Date.now()-9*86400000),asyncQuestion('old-2','로그 형식을 바꿀까요?',Date.now()-6*86400000),asyncQuestion('old-3','테스트를 더 추가할까요?',Date.now()-2*86400000),asyncQuestion('new-1','지금 브랜치를 정리할까요?',Date.now()-60000)]);
+ const flavor=id=>[ids.codex,ids.replayed].includes(id)?'codex':'claude';
  // globalThis.uxCodexEnded: the Codex session is ended until resumed (model list scenario).
  const session=id=>({id,active:!(id===ids.codex&&globalThis.uxCodexEnded),activeAt:Date.now(),updatedAt:Date.now(),thinking:id===ids.busy&&globalThis.uxBusyThinking!==false,metadata:{path:project,flavor:flavor(id),machineId:'ux-mac',host:'ux-mac',name:sessionList.find(s=>s.id===id)?.label},
-  agentState:{requests:id===ids.question?question:{},controlledByUser:false},permissionMode:'default',modelMode:'default'});
+  agentState:{requests:id===ids.question?question:id===ids.replayed?replayed:{},controlledByUser:false},permissionMode:'default',modelMode:'default'});
  const messages=id=>id===ids.claude?claudeMessages(project):id===ids.busy?busyMessages(project):codexMessages();
  const inside=p=>{const full=resolve(project,p||'.');if(relative(project,full).startsWith('..'))throw Error('outside');return full;};
  const server=http.createServer(async(req,res)=>{
@@ -65,6 +68,7 @@ export async function startFakeHub({project,port=0}){
    if(rest==='/resume'&&req.method==='POST'){if(id===ids.codex)globalThis.uxCodexEnded=false;return send({ok:true});}
    // Like HAPI: Codex reports models only from a running session.
    if(rest==='/codex-models'){if(id===ids.codex&&globalThis.uxCodexEnded){res.writeHead(409);return send({error:'Session is inactive'});}return send({success:true,models:[{id:'gpt-6.1-sol',displayName:'gpt-6.1-sol',isDefault:true,supportedReasoningEfforts:['low','medium','high']},{id:'gpt-6-astra',displayName:'gpt-6-astra'}]});}
+   if(id===ids.replayed&&/^\/permissions\/[^/]+\/deny$/.test(rest)){delete replayed[decodeURIComponent(rest.split('/')[2])];return send({ok:true});}
    if(/^\/permissions\/[^/]+\/(approve|deny)$/.test(rest)){question={};return send({ok:true});}
    if(rest==='/git-diff-numstat')return send({success:true,exitCode:0,stdout:u.searchParams.get('staged')?'':'2\t1\tsrc/file-viewer.mjs\n'});
    if(rest==='/git-diff-file')return send({success:true,exitCode:0,stdout:'diff --git a/src/file-viewer.mjs b/src/file-viewer.mjs\n@@ -1,2 +1,3 @@\n-const maxTabs=8;\n+// Center file tabs\n+const maxTabs=12;\n export function open(path){ return path; }\n'});
