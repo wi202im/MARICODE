@@ -39,3 +39,20 @@ test('pending operations, generation locks, requests and remote forwarding block
  const directory=await fixture(t);const old=await acquireRuntimeLock(directory,{bootId:()=>boot,pid:100,alive:()=>false});old.remoteStarting();
  await assert.rejects(acquireRuntimeLock(directory,{bootId:()=>nextBoot,pid:101,alive:()=>false}),/ownership/);old.remoteStopped();await old.release();
 });
+test('a remote flag left by a terminated owner recovers only after the remote forward is confirmed gone',async t=>{
+ const directory=await fixture(t);const old=await acquireRuntimeLock(directory,{bootId:()=>boot,pid:100,alive:()=>false});old.hubStarting();old.hubStarted(101);old.remoteStarting();
+ const record=async()=>{const {DatabaseSync}=await import('node:sqlite');const db=new DatabaseSync(join(directory,'web-ownership.sqlite'));try{return JSON.parse(db.prepare('SELECT value FROM owner WHERE id=1').get().value);}finally{db.close();}};
+ let checks=0;
+ // Owner still alive: the forward is never queried or adopted.
+ await assert.rejects(acquireRuntimeLock(directory,{bootId:()=>boot,pid:102,alive:p=>p===100,remoteClear:async()=>{checks++;return true;}}),/ownership/);
+ assert.equal(checks,0);
+ // Owner and Hub gone, but the forward is still published or cannot be read.
+ await assert.rejects(acquireRuntimeLock(directory,{bootId:()=>boot,pid:102,alive:()=>false,remoteClear:async()=>false}),/ownership/);
+ await assert.rejects(acquireRuntimeLock(directory,{bootId:()=>boot,pid:102,alive:()=>false,remoteClear:async()=>{throw Error('tailscale unavailable');}}),/ownership/);
+ assert.equal((await record()).remoteUnsafe,true);
+ // Without a confirmation function the flag keeps blocking.
+ await assert.rejects(acquireRuntimeLock(directory,{bootId:()=>boot,pid:102,alive:()=>false}),/ownership/);
+ const recovered=await acquireRuntimeLock(directory,{bootId:()=>boot,pid:102,alive:()=>false,remoteClear:async()=>true});
+ assert.equal(recovered.recovered,true);assert.deepEqual({pid:(await record()).pid,remoteUnsafe:(await record()).remoteUnsafe},{pid:102,remoteUnsafe:false});
+ await recovered.release();
+});

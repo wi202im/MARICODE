@@ -2,7 +2,7 @@ import {cleanStart110,appReset,requestAppReset,cancelAppReset,appResetRequested}
 import {resetLegacyCliProfiles,addCliUser} from './cli-profile-reset.mjs';
 import {acquireRuntimeLock} from './runtime-lock.mjs';
 import {resolveHapiBinary} from './bundled-hapi.mjs';
-import {createHttpsForward,readTailscaleStatus} from './https-forward.mjs';
+import {createHttpsForward,readTailscaleStatus,remoteForwardClear} from './https-forward.mjs';
 import {createEnvironment} from '../../pilots/hapi/client-probe/environment.mjs';
 import {readRemoteOrigin,registerStartupOrigin} from './remote-config.mjs';
 import http from 'node:http';
@@ -20,7 +20,7 @@ const close=server=>new Promise(resolve=>{server.closeAllConnections();server.cl
 export async function startDesktopWeb({directory,port=61192,beforeClose=async()=>{},onForwardExit=()=>{},cleanInstall=false,tailscaleStatus=readTailscaleStatus},deps={}){
  if(!isAbsolute(directory)||!Number.isInteger(port)||port<0||port>65535)throw Error('Invalid launcher configuration');
  await mkdir(directory,{recursive:true,mode:0o700});
- const ownership=await acquireRuntimeLock(directory);
+ const ownership=await acquireRuntimeLock(directory,{remoteClear:deps.remoteClear??remoteForwardClear});
  const forward=(deps.forward??createHttpsForward)({onExit:onForwardExit});let remoteBusy=false;
  let stage='format';
  let web,unconfiguredHub,backend,desktopAccess,connecting=false,closed=false,closing=null;
