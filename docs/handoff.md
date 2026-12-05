@@ -12,6 +12,15 @@
 
 
 
+## 1.4.2 공증 공개 완료 — 2026-12-05
+
+- 사용자 DMG 배포 요청으로 공개했다. 포함 내용은 아래 ‘미배포’ 항목들이다. Gemini 모델·추론·액세스 변경, 비정상 종료 뒤 시작 잠금(`remoteUnsafe`) 복구, Codex 비동기 질문 처리와 이전 질문 묶음, 버려진 프로젝트 Runner 복구. 빌드·태그 `143073395a361c52ae15d33fdc07d149acbae0ec`, [GitHub 릴리스 v1.4.2](https://github.com/wi202im/MARICODE/releases/tag/v1.4.2)가 latest다.
+- **된다 — 자동:** Node 26.12.1에서 제품 검사 501개 통과(`.runtime/patch-1.4.2-tests.log`). 합성 화면 36개 과업은 구현 기록 참조.
+- **된다 — 최종 DMG:** DMG 안의 앱 1.4.2, 코드 서명·Gatekeeper(Notarized Developer ID) 통과, 네 수정의 코드 포함 확인. 번들 Node·HAPI로 빈 `hub-id.json` 시작 검사 통과.
+- **된다 — 배포:** 앱·DMG Developer ID 서명, Apple 공증 승인·티켓 부착. 제품 소스 463개 파일이 빌드 커밋과 일치한다. 초안 첨부 10개의 이름·크기·해시·대상 커밋 확인 후 공개했고, 인증 없이 latest·태그·체크섬·전체 DMG 다운로드를 검증했다(`.runtime/patch-1.4.2-public-verify.log`).
+- DMG `MARICODE-1.4.2-arm64.dmg`, 136,099,847바이트, SHA-256 `5e3c694a2f50f7f2d8d7b11d5fdcf9fd167df600f056aaaa38f1adb38c2f9598`.
+- **확인 안 함:** 설치 앱 교체 후 실제 사용, 설치 앱 WKWebView에서의 Gemini 설정·이전 질문 묶음, 다음 비정상 종료 때의 자동 복구, 모바일 실기, 다른 Mac 설치.
+
 ## 비정상 종료로 남은 프로젝트 Runner 복구와 이전 질문 15건 정리 — 2026-12-05 (미배포)
 
 - 질문 정리 중 추가 발견: 22:33 비정상 종료로 프로젝트 Runner 세대에 `runner-stopped.json`이 남지 않았다. 그래서 상태가 영구히 `unknown`(“Runner state requires review”)이 되어 그 프로젝트의 모든 세션 재개가 막혔다(`RUNNER_SETUP`). 시작 잠금 복구는 기본 Runner만 보고 프로젝트 Runner는 재부팅 뒤에도 복구 대상이 아니었다.
