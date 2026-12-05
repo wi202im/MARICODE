@@ -2,9 +2,9 @@
 
 A Mac workspace for Claude, Codex and Gemini (Antigravity) coding sessions, with a remote web client.
 
-**Maricode 1.4.0** [Download the Apple Silicon Mac DMG](https://github.com/wi202im/MARICODE/releases/download/v1.4.0/MARICODE-1.4.0-arm64.dmg) or see the [release notes, sources and checksums](https://github.com/wi202im/MARICODE/releases/tag/v1.4.0). HAPI 0.37.2 and Node are included.
+**Maricode 1.4.1** [Download the Apple Silicon Mac DMG](https://github.com/wi202im/MARICODE/releases/download/v1.4.1/MARICODE-1.4.1-arm64.dmg) or see the [release notes, sources and checksums](https://github.com/wi202im/MARICODE/releases/tag/v1.4.1). HAPI 0.37.2 and Node are included.
 
-**1.4.0 update:** Preserves settings, project registrations and conversations created in 1.1.0. This version does not run the 1.1.0 full reset. Finish active work and quit the previous app before replacing it.
+**1.4.1 update:** Fixes a repeated “could not start the dedicated HAPI” error after updating to 1.4.0. Preserves settings, project registrations and conversations created in 1.1.0. This version does not run the 1.1.0 full reset. Finish active work and quit the previous app before replacing it.
 
 
 App, menu and Dock names use **Maricode**; the native title bar displays the installed version. HAPI corresponding source is provided as a separate release attachment, with licenses and notices retained inside the app.
@@ -53,7 +53,7 @@ Building the native app also requires Xcode Command Line Tools and the pinned HA
 
 ## Verification and limitations
 
-- Version 1.4.0 was tested with a signed bundle in an isolated app profile. Gemini session creation, replies and subscription quotas were exercised with the official Antigravity CLI. UI checks used headless Chrome at desktop and mobile widths; see the release notes for verification limits.
+- Version 1.4.1 adds an automated check and an isolated start of the included HAPI 0.37.2 with an empty Hub identity file. Version 1.4.0 was tested with a signed bundle in an isolated app profile. Gemini session creation, replies and subscription quotas were exercised with the official Antigravity CLI. UI checks used headless Chrome at desktop and mobile widths; see the release notes for verification limits.
 - CLI-only commands open the same HAPI session in an official terminal UI. The previous MCP/plugin/account/diagnostic command cards have been removed. Actual terminal handoff and return still need live verification.
 - No Intel Mac build or App Store release. The app downloads a verified DMG; replacing the installed app is manual and preserves the external data directory.
 - Each AI uses one connected official CLI settings location. Changing that connection is blocked while its sessions are active or unconfirmed.
