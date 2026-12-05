@@ -5,6 +5,7 @@ import {mkdtemp,mkdir,writeFile,rm,utimes,symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {claudeLimitEvent,latestClaudeLimit,limitLabel,windowLabel,limitText,formatReset} from './usage-limits.mjs';
+import {agyLimitRecord} from './agy.mjs';
 import {readCodexLimits} from './codex-limits.mjs';
 import {chatTimeline} from './chat-presentation.mjs';
 import {createServer} from './server.mjs';
@@ -64,18 +65,26 @@ test('Codex limits report missing or invalid records instead of zero usage',asyn
 });
 
 test('usage limit route requires Hub authorization and returns only the normalized Codex limits',async t=>{
- const directory=await codexHome(t);let reads=0;
- const upstream=http.createServer((req,res)=>{res.setHeader('Content-Type','application/json');if(req.headers.authorization!=='Bearer synthetic'){res.writeHead(401).end('{}');return;}res.end(JSON.stringify({session:{metadata:{machineId:'machine',path:'/trial',host:'test-machine'}}}));});
+ const directory=await codexHome(t);let reads=0,agyReads=0,flavor='codex';
+ const upstream=http.createServer((req,res)=>{res.setHeader('Content-Type','application/json');if(req.headers.authorization!=='Bearer synthetic'){res.writeHead(401).end('{}');return;}res.end(JSON.stringify({session:{metadata:{machineId:'machine',path:'/trial',host:'test-machine',flavor}}}));});
  await new Promise(r=>upstream.listen(0,'127.0.0.1',r));
- const server=createServer({upstream:`http://127.0.0.1:${upstream.address().port}`,sessionId:'10000000-0000-4000-8000-000000000001',handoffTarget:{directory,machineId:'machine',project:'/trial'},accountsService:{status:async()=>({state:'connected'})},usageService:{codex:async()=>{reads++;return {state:'ok',plan:'plus',observedAt:1,windows:[],credits:null};}}});
+ const server=createServer({upstream:`http://127.0.0.1:${upstream.address().port}`,sessionId:'10000000-0000-4000-8000-000000000001',handoffTarget:{directory,machineId:'machine',project:'/trial'},accountsService:{status:async()=>({state:'connected'}),agyUsage:async()=>{agyReads++;return {state:'ok',windows:[]};}},usageService:{codex:async()=>{reads++;return {state:'ok',plan:'plus',observedAt:1,windows:[],credits:null};}}});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>{server.closeAllConnections();server.close();upstream.closeAllConnections();upstream.close();});
  const origin=`http://127.0.0.1:${server.address().port}`;
- assert.equal((await fetch(origin+'/api/usage-limits')).status,401);
- assert.equal((await fetch(origin+'/api/usage-limits',{headers:{Authorization:'Bearer bad'}})).status,401);assert.equal(reads,0);
- assert.equal((await fetch(origin+'/api/usage-limits?path=/etc',{headers:{Authorization:'Bearer synthetic'}})).status,403);
- assert.equal((await fetch(origin+'/api/usage-limits',{method:'POST',headers:{Authorization:'Bearer synthetic',Origin:origin,'Content-Type':'application/json'},body:'{}'})).status,403);
- const r=await fetch(origin+'/api/usage-limits',{headers:{Authorization:'Bearer synthetic'}});assert.equal(r.status,200);
- assert.deepEqual(await r.json(),{codex:{state:'ok',plan:'plus',observedAt:1,windows:[],credits:null}});assert.equal(reads,1);
+ const route=origin+'/api/sessions/10000000-0000-4000-8000-000000000001/usage-limits';
+ assert.equal((await fetch(route)).status,401);
+ assert.equal((await fetch(route,{headers:{Authorization:'Bearer bad'}})).status,401);assert.equal(reads,0);
+ assert.equal((await fetch(route+'?path=/etc',{headers:{Authorization:'Bearer synthetic'}})).status,403);
+ assert.equal((await fetch(route,{method:'POST',headers:{Authorization:'Bearer synthetic',Origin:origin,'Content-Type':'application/json'},body:'{}'})).status,403);
+ const r=await fetch(route,{headers:{Authorization:'Bearer synthetic'}});assert.equal(r.status,200);
+ assert.deepEqual(await r.json(),{agent:'codex',limits:{state:'ok',plan:'plus',observedAt:1,windows:[],credits:null}});
+ const auth={headers:{Authorization:'Bearer synthetic'}};
+ flavor='agy';
+ assert.deepEqual(await (await fetch(route,auth)).json(),{agent:'agy',limits:{state:'ok',windows:[]}});
+ flavor='claude';
+ assert.equal((await fetch(route,auth)).status,404);
+ assert.equal((await fetch(route.replace('000000000001','000000000002'),auth)).status,403);
+ assert.equal(reads,1);assert.equal(agyReads,1);
 });
 
 test('session info lines keep source, observation time and unknown states explicit',async()=>{
@@ -93,4 +102,23 @@ test('session info lines keep source, observation time and unknown states explic
  assert.match(usageLines({codex:{state:'connection-required'},now}).codex.note,/연결/);
  assert.match(usageLines({codex:null,now}).codex.note,/확인 안 함|불러오지/);
  assert.equal(usageLines({claude:{state:'reached',percent:null,label:'5시간 한도',resetsAt:reset,at:now},codex:null,now,timeZone:'Asia/Seoul'}).claude.lines[0].tone,'reached');
+});
+
+test('Antigravity limits expose only valid Gemini buckets and preserve zero remaining',()=>{
+ const observedAt=Date.UTC(2026,11,5,0);
+ const reset_time='2026-12-06T00:00:00Z';
+ const response={command:{name:'usage',data:{groups:[
+  {description:'account data',buckets:[
+   {id:'gemini-weekly',window:'weekly',remaining_fraction:0,reset_time},
+   {id:'gemini-5h',window:'5h',remaining_fraction:0.875,reset_time},
+   {id:'gemini-bad',window:'bad',remaining_fraction:2,reset_time},
+   {id:'3p-weekly',window:'weekly',remaining_fraction:1,reset_time},
+  ]},
+ ]}}};
+ assert.deepEqual(agyLimitRecord(response,observedAt),{state:'ok',observedAt,windows:[
+  {windowMinutes:10080,remainingPercent:0,resetsAt:Date.parse(reset_time)},
+  {windowMinutes:300,remainingPercent:87.5,resetsAt:Date.parse(reset_time)},
+ ]});
+ assert.deepEqual(agyLimitRecord({command:{name:'usage',data:{groups:[]}}}),{state:'no-records'});
+ assert.deepEqual(agyLimitRecord({status:'unrelated'}),{state:'unavailable'});
 });

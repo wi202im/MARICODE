@@ -1,4 +1,4 @@
-import {agyAccountSettings,agyEnvironment,agyVersion} from './agy.mjs';
+import {agyAccountSettings,agyEnvironment,agyLimitRecord,agyVersion} from './agy.mjs';
 import {engines as agents} from './engines.mjs';
 import {accountProfiles} from './account-profiles.mjs';
 import {execFile,spawn} from 'node:child_process';
@@ -75,7 +75,16 @@ export function createAccounts(configPath,{run=runStatus,open=openTerminal}={}){
   return {...before,loginPending:true,loginPhase:'opening'};
   }finally{starting.delete(agent);}
  }
- return {status,start};
+ async function agyUsage(){
+  try{
+   const c=await config(configPath,'agy'),env=agyEnvironment(c.env);
+   if(!await agyAccountSettings(env))return {state:'connection-required'};
+   const result=await run(c.binaries.agy,['usage','--json'],{env,cwd:c.cwd});
+   if(result.code!==0)return {state:'unavailable'};
+   return agyLimitRecord(JSON.parse(result.stdout));
+  }catch(error){return {state:error.code==='AI_NOT_CONFIGURED'?'connection-required':'unavailable'};}
+ }
+ return {status,start,agyUsage};
 }
 async function loginInTerminal(configPath,agent){
  if(!['claude','codex'].includes(agent))throw Error('Unknown agent');const c=await config(configPath,agent),lock=join(c.directory,agent+'.login');

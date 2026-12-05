@@ -166,7 +166,7 @@ function render(){
   const scroller=$('conversation-history')??$('messages'),nearBottom=scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<90;
   const canFork=workspaceLayout&&session?.metadata?.capabilities?.conversationHistory?.forkAtMessage===true&&session.active&&!session.thinking&&!busy&&!actions?.pending;
   renderConversation($('messages'),messages,{engine:engineName(session?.metadata?.flavor),session,onFork:canFork?forkAt:null,onDiff:fileTabs?change=>{fileTabs.openDiff(change);if(compactSidebar.matches)workspacePanel('chat');}:null,onGitReview:workspaceLayout?()=>{revealInPanel('git-review');gitReview?.load?.(true);}:null,queued:{ids:queuedIds,busy:queueBusy,steer:session?.metadata?.flavor==='codex',onCancel:cancelQueued,onSteer:steerQueued,onInterrupt:session?.metadata?.flavor==='claude'?()=>stopTurn('중지를 요청했습니다. 대기 중인 메시지가 바로 이어서 전달됩니다. 이미 바뀐 파일은 되돌리지 않습니다.'):null,stopping}});finder?.refresh();
-  usagePanel?.render();
+  usagePanel?.render(session,$('info-tab')?.getAttribute('aria-expanded')==='true'&&!$('session-info').hidden);
   if(workspaceLayout){const usage=contextUsage(messages),k=v=>v>=1000?Math.round(v/1000)+'K':String(v),el=$('context-usage');
    el.hidden=!usage;el.textContent=usage?`컨텍스트 ${k(usage.used)}${usage.window?` / ${k(usage.window)} · ${Math.round(usage.used/usage.window*100)}%`:''}`:'';
    el.classList.toggle('high',!!usage?.window&&usage.used/usage.window>=0.8);
@@ -331,7 +331,7 @@ async function selectSession(id){
   voiceInput?.cancel();
   if(id!==sessionId&&fileTabs&&!fileTabs.confirmDiscard()){if($('session-select'))$('session-select').value=sessionId;return;}
   unseenDone.delete(id);if(workspaceLayout)$('messages').removeAttribute('data-empty');
-  rememberChat();usagePanel?.load(false,token);importedHistory?.load(id,importHistorySupported);
+  rememberChat();importedHistory?.load(id,importHistorySupported);
   if(workspaceLayout&&!taskCreating){$('new-task-panel').hidden=true;document.body.classList.remove('creating-workspace');}
   saveWorkspaceSession(sessionStorage,deviceStorage,deviceServerId,id);
   epoch++;refreshSerial++;fileSerial++;streamController?.abort();clearTimeout(refreshTimer);refreshTimer=null;
@@ -829,6 +829,7 @@ function workspacePanel(view){
  document.querySelector('.workspace').classList.toggle('inspector-visible',view!=='chat');
  $('chat').hidden=false;
  for(const [id,type] of [['session-info-tab','info'],['files-tab','files']])$(id).setAttribute('aria-pressed',String(panel===type));
+ usagePanel?.render(session,view==='info');
 }
 function workspaceDrawer(open){if(!workspaceLayout)return;$('sidebar').classList.toggle('open',open);$('scrim').hidden=!open;updateSidebarToggle();}
 const compactSidebar=window.matchMedia('(max-width:760px)');

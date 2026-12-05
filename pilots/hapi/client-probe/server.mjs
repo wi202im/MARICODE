@@ -374,10 +374,9 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
       const creationTarget=personalCreation?{...taskTarget,project:creation.project}:handoffTarget?{...handoffTarget,project:creation?.project??handoffTarget.project}:null;
       const creationHandoffs=creationTarget?createHandoffs({...creationTarget,directory:personalCreation?taskTarget.directory+'/handoffs':handoffTarget.directory}):null;
       const accountsRoute=accountsService&&(handoffTarget||runnerWorkspace)&&!u.search&&((req.method==='GET'&&u.pathname==='/api/accounts')||(req.method==='POST'&&/^\/api\/accounts\/(claude|codex)\/login$/.test(u.pathname)));
-      // Usage limits share the account route's Hub authorization; read-only, no parameters.
       // Saving a file from the file tab: this Mac's own screen only, for a session that runs on this Mac.
       const fileSaveRoute=req.method==='POST'&&!u.search&&/^\/api\/sessions\/[^/]+\/file-save$/.test(u.pathname)&&!!(handoffTarget||runnerWorkspace&&runnerService.target);
-      const usageRoute=usageService&&(handoffTarget||runnerWorkspace)&&!u.search&&req.method==='GET'&&u.pathname==='/api/usage-limits';
+      const usageRoute=usageService&&(handoffTarget||runnerWorkspace)&&!u.search&&req.method==='GET'&&available.find(s=>u.pathname===`/api/sessions/${s.id}/usage-limits`);
       const projectsRoute=tasks&&req.method==='GET'&&u.pathname==='/api/projects'&&!u.search;
       if(fileSaveRoute&&(!localImport||req.headers.origin!==`http://${host}`)){res.writeHead(403).end();return;}
       if(!fileSaveRoute&&!accountsRoute&&!usageRoute&&!projectsRoute&&!taskRoute&&!creation&&!allowedRoute(req.method,u,available.map(s=>s.id))){res.writeHead(403).end();return;}
@@ -440,7 +439,18 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
         }catch{res.writeHead(502,{'Content-Type':'application/json'}).end('{"error":"Upload result unconfirmed"}');}
         return;
       }
-      if(accountsRoute||usageRoute){
+      if(usageRoute){
+        const access=await fetch(new URL(`/api/sessions/${usageRoute.id}`,target),{headers,signal:controller.signal,redirect:'error'});
+        if(!access.ok){res.writeHead(access.status).end();return;}
+        const metadata=(await access.json()).session?.metadata;
+        if(!runnerWorkspace&&(metadata?.machineId!==handoffTarget.machineId||metadata?.path!==(usageRoute.project??handoffTarget.project))){res.writeHead(403).end();return;}
+        const agent=metadata?.flavor;
+        if(agent!=='codex'&&agent!=='agy'){res.writeHead(404).end();return;}
+        const limits=agent==='codex'?await usageService.codex():await accountsService?.agyUsage?.()??{state:'unavailable'};
+        res.setHeader('Cache-Control','no-store');
+        res.setHeader('Content-Type','application/json');res.end(JSON.stringify({agent,limits}));return;
+      }
+      if(accountsRoute){
         const localLogin=isLocal&&!['x-forwarded-for','x-forwarded-host','x-forwarded-proto','tailscale-user-login'].some(h=>req.headers[h])&&(!req.headers.origin||req.headers.origin===`http://${host}`)&&['127.0.0.1','::ffff:127.0.0.1','::1'].includes(req.socket.remoteAddress);
         if(req.method==='POST'&&!localLogin){res.writeHead(403).end();return;}
         if(req.method==='POST'&&body.toString()!=='{}'){res.writeHead(400).end();return;}
@@ -452,7 +462,6 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
         m=(await access.json()).session?.metadata;
         if(m?.machineId!==handoffTarget.machineId||m?.path!==handoffTarget.project){res.writeHead(403).end();return;}
         }
-        if(usageRoute){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({codex:await usageService.codex()}));return;}
         const result=req.method==='POST'?await accountsService.start(u.pathname.split('/')[3]):{host:m.host??'실행 머신',localLogin,providers:await Promise.all(engines.map(async agent=>({agent,...await accountsService.status(agent)})))};
         if(req.method==='GET'&&localLogin&&runnerService?.status){try{const r=await runnerService.status();result.runner={phase:r.phase,hub:r.hub,agents:r.agents};}catch{result.runner={phase:'unknown'};}}
         res.setHeader('Content-Type','application/json');res.end(JSON.stringify(result));return;
