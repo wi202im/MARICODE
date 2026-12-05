@@ -15,7 +15,7 @@ export async function packageHapi(source,resources){
   if(createHash('sha256').update(await readFile(p)).digest('hex')!==expected)throw Error('HAPI artifact digest mismatch: '+name);
  }
  const dependencyNotices=await readFile(new URL('./HAPI-DEPENDENCY-NOTICES.txt',import.meta.url));
- if(createHash('sha256').update(dependencyNotices).digest('hex')!=='cba47389fc6a7bc9fce2a857d3ff8c518e6ac2d19e649268db78df1cf040d7e8')throw Error('HAPI dependency notice digest mismatch');
+ if(createHash('sha256').update(dependencyNotices).digest('hex')!=='78ccc40f2085d86c7ed70a7b40f2e9c866b7e7d110a6c680529e8de106951304')throw Error('HAPI dependency notice digest mismatch');
  const target=join(resources,'hapi');await mkdir(target);
  await writeFile(join(target,'Bun-LICENSE.md'),bunLicense);
  await writeFile(join(target,'DEPENDENCY-NOTICES.txt'),dependencyNotices);
@@ -30,11 +30,11 @@ export async function packageHapi(source,resources){
  await writeFile(join(target,'README.txt'),'HAPI '+hapiRelease.version+' (AGPL-3.0-only)\nUpstream: https://github.com/tiann/hapi\nSource commit: '+hapiRelease.commit+'\nOfficial unmodified binary. License: LICENSE. Source snapshot: source.tar.gz.\nThird-party notices: DEPENDENCY-NOTICES.txt and Bun-LICENSE.md. See the accompanying MARICODE BUILDING.txt for matching runtime source and rebuild instructions.\n');
 }
 
-// Build input extraction for the documented HAPI 0.33.3 rebuild only.
+// Build input extraction from the pinned HAPI executable.
 // No binary is executed and no file is written by this helper.
 export function extractBundledTunwg(hapi){
- if(createHash('sha256').update(hapi).digest('hex')!=='e7e2721ac7b41bfea0957e55c22c1f7e537db8385d6e6dfcd71df198f03d4686')throw Error('HAPI artifact digest mismatch');
- const tool=hapi.subarray(132422690,132422690+10921970);
+ if(createHash('sha256').update(hapi).digest('hex')!==hapiHashes.hapi)throw Error('HAPI artifact digest mismatch');
+ const tool=hapi.subarray(140379905,140379905+10921970);
  if(createHash('sha256').update(tool).digest('hex')!=='4ff96e3ff7271a1bb940c8e7e071900d2135b483baab387d4f8ba8dc2ddd333a')throw Error('Embedded tunwg digest mismatch');
  return Buffer.from(tool);
 }

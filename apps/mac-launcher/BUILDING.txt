@@ -1,4 +1,4 @@
-MARICODE 1.3.12 — source build
+MARICODE 1.4.0 — source build
 
 This product source archive contains only apps/mac-launcher and
 pilots/hapi/client-probe. It excludes private Git history, execution data,
@@ -22,7 +22,7 @@ different artifacts. Existing app bundles include these files under
 Contents/Resources/hapi before signing; signed releases provide the source
 archive separately. Node's license is Contents/Resources/Node-LICENSE.txt.
 
-Extract MARICODE-1.3.12-source.tar.gz into an empty directory and run from it:
+Extract MARICODE-1.4.0-source.tar.gz into an empty directory and run from it:
 
 /path/to/node/bin/node apps/mac-launcher/build.mjs /path/to/node /new/app-output /path/to/hapi-artifacts --release
 /path/to/node/bin/node apps/mac-launcher/dmg.mjs /new/app-output/Maricode.app /new/dmg-output /path/to/upstream-sources
@@ -129,16 +129,15 @@ bmalloc, WebCore and Tools/Scripts/build-webkit. The previous HAPI 0.33.3 source
 hub generate:embedded-web-assets and cli build:exe:allinone. The resulting
 CLI reported HAPI 0.33.3 and embedded Bun 1.4.4+38afee6c8. The rebuilt Hub authenticated and its Runner connected in an isolated local
 trial. After normal shutdown, the same token and Runner connection worked
-on restart using the supported reprepare/start sequence. AI conversations
+on restart using the supported reprepare/start sequence. That source rebuild has not been repeated for 0.37.2. AI conversations
 and byte-for-byte reproduction were not tested for this rebuild.
 The source lockfile was unchanged.
 
-Historical HAPI 0.33.3 build input: build:single-exe calls download:tunwg, whose URLs use
-latest rather than a pinned release. Do not treat that download as reproducing
-the shipped executable. Our test reused the arm64 tunwg file extracted by an
-earlier official HAPI run, verified its entire byte sequence exists inside
-the pinned official HAPI binary, and copied it into
-shared/tools/tunwg/tunwg-arm64-darwin before compiling. Its SHA-256 is
+The upstream download:tunwg script uses the latest release. To prepare the
+tool bundled with this version, extract the Apple Silicon tunwg payload
+from the pinned official HAPI 0.37.2 executable and write it to
+shared/tools/tunwg/tunwg-arm64-darwin before compiling. This payload is
+byte-identical to the one previously identified in HAPI 0.33.3. Its SHA-256 is
 4ff96e3ff7271a1bb940c8e7e071900d2135b483baab387d4f8ba8dc2ddd333a.
 That native tool was not rebuilt. package-hapi.mjs exports
 extractBundledTunwg(Buffer), which verifies the full official HAPI SHA-256,
@@ -186,6 +185,7 @@ the runtime embedded in the result (do not silently download stock Bun):
 
   CUSTOM_BUN=/absolute/path/to/bun-source/build/release-local/bun
   "$CUSTOM_BUN" build --compile --no-compile-autoload-dotenv \
+    --splitting --minify --bytecode --format=esm \
     --feature=HAPI_TARGET_DARWIN_ARM64 --target=bun-darwin-arm64 \
     --compile-executable-path="$CUSTOM_BUN" \
     --outfile=/new/output/hapi src/bootstrap.ts
@@ -212,9 +212,10 @@ Bun/WebKit compilation and byte-for-byte reproduction have not been tested.
 Release materials
 
 Source repository: https://github.com/wi202im/MARICODE
-Publish the matching product source, Bun/WebKit archives, BUILDING.txt,
-NOTICES.txt, LICENSE and SHA256SUMS with each DMG. GitHub release attachments
-are flat; local dmg.mjs puts the two runtime archives in upstream-sources/.
+Publish the matching product source, BUILDING.txt, NOTICES.txt, LICENSE
+and SHA256SUMS with each DMG. The published SOURCE-LINKS.txt points directly
+to the unchanged, matching Bun/WebKit archives and supplies their checksums.
+Local dmg.mjs puts copies in upstream-sources/ when given that source directory.
 For Developer ID releases, the HAPI matching source archive is a separate
 HAPI-0.37.2-source.tar.gz release attachment, outside the installed app.
 Its original digest is recorded in Contents/Resources/hapi/release.json. Node source is available from

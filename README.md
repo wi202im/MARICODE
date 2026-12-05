@@ -1,10 +1,10 @@
 # Maricode
 
-A Mac workspace for Claude and Codex coding sessions, with a remote web client.
+A Mac workspace for Claude, Codex and Gemini (Antigravity) coding sessions, with a remote web client.
 
-**Maricode 1.3.12** [Download the Apple Silicon Mac DMG](https://github.com/wi202im/MARICODE/releases/download/v1.3.12/MARICODE-1.3.12-arm64.dmg) or see the [release notes, sources and checksums](https://github.com/wi202im/MARICODE/releases/tag/v1.3.12). HAPI 0.33.3 and Node are included.
+**Maricode 1.4.0** [Download the Apple Silicon Mac DMG](https://github.com/wi202im/MARICODE/releases/download/v1.4.0/MARICODE-1.4.0-arm64.dmg) or see the [release notes, sources and checksums](https://github.com/wi202im/MARICODE/releases/tag/v1.4.0). HAPI 0.37.2 and Node are included.
 
-**1.3.12 update:** Preserves settings, project registrations and conversations created in 1.1.0. This version does not run the 1.1.0 full reset. Finish active work and quit the previous app before replacing it.
+**1.4.0 update:** Preserves settings, project registrations and conversations created in 1.1.0. This version does not run the 1.1.0 full reset. Finish active work and quit the previous app before replacing it.
 
 
 App, menu and Dock names use **Maricode**; the native title bar displays the installed version. HAPI corresponding source is provided as a separate release attachment, with licenses and notices retained inside the app.
@@ -18,6 +18,7 @@ App, menu and Dock names use **Maricode**; the native title bar displays the ins
 - Read conversations, tool activity and file changes; answer questions and approval requests near the composer.
 - Connect each AI to its existing official CLI settings and login; no app-owned AI account copies are created.
 - Inspect Git diffs, hand recent conversation text to another AI as a draft, or branch supported Codex conversations at a message.
+- See the selected session’s subscription limits in Session Info. Gemini shows current quotas, Codex shows its latest local record, and Claude shows limit warnings received in the conversation.
 - Use model/reasoning/access controls, supported Codex Fast/plan options, context usage, command/skill suggestions, conversation search and in-app turn alerts.
 - Connect another device with a short-lived one-time code, without putting a long-lived token in a URL.
 - Attach files or paste images/Finder files, preview them and remove individual attachments.
@@ -25,7 +26,7 @@ App, menu and Dock names use **Maricode**; the native title bar displays the ins
 
 ## Install and use
 
-Apple Silicon Mac; build target macOS 14 or newer. The app and DMG are **Developer ID signed and Apple notarized**, with attached notarization tickets. Claude/Codex CLI installation and official subscription login are separate. Tailscale is optional for same-LAN access and required for the Tailscale connection path.
+Apple Silicon Mac; build target macOS 14 or newer. The app and DMG are **Developer ID signed and Apple notarized**, with attached notarization tickets. The Claude Code, Codex and Antigravity CLIs use their existing official installations and logins. Tailscale is optional for same-LAN access and required for the Tailscale connection path.
 
 - [Installation, first session and remote access](apps/mac-launcher/USER-GUIDE.txt)
 - [Build from source](apps/mac-launcher/BUILDING.txt)
@@ -34,7 +35,7 @@ Apple Silicon Mac; build target macOS 14 or newer. The app and DMG are **Develop
 
 No public relay or internet-facing server is provided. Do not put access tokens in URLs, issues or chat messages. Updating the app preserves its external data directory; unsent text and attachment drafts are only held in the current window.
 
-Version 1.0.0 does not have the in-app update check; download this patch from the link above. See the release notes for changes and exact verification limits.
+Version 1.0.0 does not have the in-app update check; download this version from the link above. See the release notes for changes and exact verification limits.
 
 ## Develop
 
@@ -52,11 +53,11 @@ Building the native app also requires Xcode Command Line Tools and the pinned HA
 
 ## Verification and limitations
 
-- Version 1.3.12 includes updated automated and synthetic UI checks; see the release notes for results. Earlier isolated real-engine tests on the included HAPI/Node versions exercised Claude/Codex responses, permissions, imported-context recall, Claude Bypass retention, Codex conversation branching, handoff and attachment responses. UI checks used headless Chrome at desktop/mobile widths.
+- Version 1.4.0 was tested with a signed bundle in an isolated app profile. Gemini session creation, replies and subscription quotas were exercised with the official Antigravity CLI. UI checks used headless Chrome at desktop and mobile widths; see the release notes for verification limits.
 - CLI-only commands open the same HAPI session in an official terminal UI. The previous MCP/plugin/account/diagnostic command cards have been removed. Actual terminal handoff and return still need live verification.
 - No Intel Mac build or App Store release. The app downloads a verified DMG; replacing the installed app is manual and preserves the external data directory.
 - Each AI uses one connected official CLI settings location. Changing that connection is blocked while its sessions are active or unconfirmed.
-- The Mac app shows a QR (Tailscale install link with the one-time code); no cross-machine automatic session synchronization, MCP OAuth/stdio editing, built-in terminal or subscription quota display. Connection codes still require an accessible LAN/Tailscale server.
+- The Mac app shows a QR (Tailscale install link with the one-time code); no cross-machine automatic session synchronization, MCP OAuth/stdio editing or built-in terminal. Connection codes still require an accessible LAN/Tailscale server.
 - Import does not copy credentials, MCP/settings, memory or attachment files. Originals and copies diverge after import. Codex subfolder discovery has automated coverage; resuming those specific subfolder conversations remains unverified.
 - AI settings and approval choices depend on provider/HAPI support. Fast/plan option values were verified at the server; their actual response differences were not. Claude does not support the exposed per-message branching flow.
 - A failed resume can recover after the Runner and Hub confirm it did not start; ambiguous requests are never automatically resent. Forced backend termination with unresolved state, or a settings change before engine readiness, may still require manual recovery.
