@@ -12,6 +12,13 @@
 
 
 
+## Gemini 구독을 Antigravity CLI로 연결하는 경로 조사 — 2026-12-05
+
+- 사용자 요청으로 Google 공식 [Antigravity ACP 문서](https://antigravity.google/docs/cli/acp/), [요금제](https://antigravity.google/pricing/), [약관](https://antigravity.google/terms/) 및 HAPI 소스를 대조했다. 개인 Google AI Pro/Ultra 구독 계정으로 공식 agy에 로그인하면 ACP가 기존 자격 증명을 재사용한다. Google은 공식 런타임을 지원 인터페이스로 호출하는 외부 UI를 허용한다. Maricode는 OAuth 토큰을 취급하지 않고 기존 계정·설정을 실행 Mac의 CLI에서 사용한다는 방향이 맞다.
+- 배포본 HAPI v0.33.3의 agy는 턴별 headless JSON 방식이고 HAPI 승인 UI와 양방향 승인 연결이 없다. Maricode의 엔진 등록과 설정도 Claude/Codex로 제한돼 있다. 조사 시 최신 안정 [HAPI v0.37.2](https://github.com/tiann/hapi/releases/tag/v0.37.2)는 Apple Silicon 릴리스가 있고 [해당 버전 에이전트 문서](https://github.com/tiann/hapi/blob/v0.37.2/docs/guide/agents.md)에 agy 1.5.0 이상에서 ACP 승인·질문·중지·동일 ID 재개를 지원한다고 명시한다. HAPI에서 remote-only는 입력이 HAPI 화면을 통한다는 뜻이다. Maricode 로컬 UI도 같은 경로를 사용할 수 있는지 검증 대상으로 본다.
+- 권장 실험은 격리 Hub/Runner에 공식 v0.37.2와 공식 agy로 시작해 구독 로그인 응답, 파일·명령 승인 및 거절, 중지, 재시작 후 동일 대화 재개를 확인한 뒤 Claude/Codex 및 구버전 자료 보존을 대조하는 것이다. HAPI가 ACP 실패 때 비대화형 방식으로 내려가는 경우를 분리해 확인하고, 승인 연결이 확인된 조합만 UI에 노출할 것. 첫 UI 범위는 새 대화·응답·승인·중지·재개, 모델과 추론은 런타임이 보고하는 지원 항목을 사용한다.
+- **된다 — 문서/소스 확인:** 공식 구독 로그인 재사용과 HAPI ACP 경로 확인. **확인 안 함:** 이 Mac의 구독 실계정, 실제 agy↔HAPI 세션, 기존 DB 업그레이드와 기존 엔진 회귀. 이번 조사에서 CLI 설치·계정 변경·실제 호출·제품 코드 변경·배포 없음.
+
 ## 1.3.12 공증 공개 완료 — 2026-11-23
 
 - 사용자 DMG 배포 요청으로 main을 ff-only 확인하고 HTML 미리보기(`668baf3`)와 하단 안내가 파일 보기를 가리던 문제 수정(`49ee35c`)을 공개했다. 아래 두 ‘미배포’ 기록은 이번 릴리스에 포함된다. 이전 태그 대비 총 4개 커밋(기능·수정 2개, 이전 배포 기록 1개, 이번 버전 준비 1개). 빌드/태그 `2a1431c63549a48c66cae7ca85ea6c06bba860bb`, https://github.com/wi202im/MARICODE/releases/tag/v1.3.12 가 latest다.
