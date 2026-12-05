@@ -44,3 +44,17 @@ test('resume reconciliation excludes shutdown while its readback is outstanding'
  const backend=await startBackend({directory,binary:'/bin/echo',accountConfig:join(directory,'accounts.json')},{idle:async()=>{},launch:async()=>({close:async()=>{}}),runner:()=>({status:async()=>({phase:'running'}),close:async()=>{},reconcileResume:async()=>gate})});
  const checking=backend.runnerService.reconcileResume();await assert.rejects(backend.close(),/pending/);release();await checking;await backend.close();await assert.rejects(backend.runnerService.reconcileResume(),/closing/);
 });
+
+test('an empty Hub identity file left by an interrupted first start is set aside, other identity files are kept',async t=>{
+ const {mkdir,writeFile,readdir}=await import('node:fs/promises');const directory=await mkdtemp(join(tmpdir(),'maricode-hub-id-'));t.after(()=>rm(directory,{recursive:true,force:true}));
+ const home=join(directory,'hub');await mkdir(home);await writeFile(join(home,'token.private'),'a'.repeat(64));await writeFile(join(home,'hub-id.json'),'');
+ let seen;const deps={idle:async()=>{},launch:async()=>{seen=await readdir(home);return {close:async()=>{}};},runner:()=>({status:async()=>({phase:'unprepared'}),close:async()=>{}})};
+ const options={directory,binary:'/bin/echo',accountConfig:join(directory,'accounts.json')};
+ await (await startBackend(options,deps)).close();
+ assert.ok(!seen.includes('hub-id.json'));const kept=seen.filter(f=>f.startsWith('hub-id.json.empty-'));assert.equal(kept.length,1);
+ assert.equal(await readFile(join(home,kept[0]),'utf8'),'');
+ await writeFile(join(home,'hub-id.json'),'{"id":"x"}');await (await startBackend(options,deps)).close();
+ assert.equal(await readFile(join(home,'hub-id.json'),'utf8'),'{"id":"x"}');
+ await writeFile(join(home,'hub-id.json'),'{broken');await (await startBackend(options,deps)).close();
+ assert.equal(await readFile(join(home,'hub-id.json'),'utf8'),'{broken');
+});

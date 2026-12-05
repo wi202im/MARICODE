@@ -1,7 +1,7 @@
 import {hubInvocation} from '../../pilots/hapi/client-probe/hapi-process.mjs';
 import {spawn} from 'node:child_process';
 import net from 'node:net';
-import {mkdir,readFile,writeFile,stat,access,readdir} from 'node:fs/promises';
+import {mkdir,readFile,writeFile,stat,access,readdir,lstat,link,unlink} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {join,isAbsolute} from 'node:path';
 import {randomBytes} from 'node:crypto';
@@ -36,6 +36,14 @@ async function launchHub({binary,directory,port,token,recordPid}){
   throw Error('Hub readiness unconfirmed');
  }catch(e){try{await close();}catch{e.cleanupUnconfirmed=true;}throw e;}
 }
+// HAPI 0.37+ writes hub/hub-id.json on first start and exits on an unparsable one. An interrupted first start can leave it
+// empty (0 bytes), which blocks every later start. Only that empty file is set aside (never overwritten); a non-empty file
+// is left for HAPI to judge, so a real identity is never discarded here.
+async function setAsideEmptyHubIdentity(home){
+ const file=join(home,'hub-id.json');let info;try{info=await lstat(file);}catch(e){if(e.code==='ENOENT')return;throw e;}
+ if(!info.isFile()||info.size!==0)return;
+ await link(file,join(home,`hub-id.json.empty-${Date.now()}-${randomBytes(4).toString('hex')}`));await unlink(file);
+}
 async function checkIdle({upstream,token,directory}){
  const request=async(path,body)=>{const r=await fetch(upstream+path,{method:body?'POST':'GET',headers:{'content-type':'application/json',...(body?{}:{authorization:'Bearer '+bearer})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(3000)});if(!r.ok)throw Error('Hub shutdown status unavailable');return r.json();};
  const {token:bearer}=await request('/api/auth',{accessToken:token});if(typeof bearer!=='string'||!bearer)throw Error('Hub authentication unavailable');
@@ -50,6 +58,7 @@ export async function startBackend({directory,binary,accountConfig,port=61193,ow
  let fresh=false;try{await mkdir(home,{mode:0o700});fresh=true;}catch(e){if(e.code!=='EEXIST')throw e;}
  if(fresh)await writeFile(tokenFile,randomBytes(32).toString('hex'),{mode:0o600,flag:'wx'});
  const token=await readFile(tokenFile,'utf8');if(!/^[a-f0-9]{64}$/.test(token))throw Error('Hub credentials unavailable; existing data was preserved');
+ await setAsideEmptyHubIdentity(home);
  const upstream=`http://127.0.0.1:${port}`;
  const service=runner({directory:join(directory,'runner'),projectsPath:join(directory,'projects.json'),accountConfig,binary,tokenFile,hubUrl:upstream});
  ownership?.hubStarting();
