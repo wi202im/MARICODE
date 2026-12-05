@@ -1,18 +1,19 @@
-import {engines,geminiModels} from './engines.mjs';
+import {engines,geminiChoices} from './engines.mjs';
 // HAPI v0.33.3 shared/src/models.ts fallback presets, not a live account catalog.
 const claudeModels=['opus','fable','sonnet','haiku'];
 const claudeEfforts=['low','medium','high','xhigh','max'];
 const permissionOptions={
  claude:[['default','기본 승인','도구를 실행하기 전에 Claude가 확인을 받습니다.'],['acceptEdits','편집 자동 허용','파일 편집은 바로 진행하고, 다른 도구는 실행 전에 확인을 받습니다.'],['auto','자동 판단','Claude가 도구마다 확인이 필요한지 스스로 판단합니다. 지원하지 않는 계정에서는 적용되지 않습니다.'],['bypassPermissions','Bypass · 승인 생략','이 세션의 도구 승인 확인을 생략합니다. 파일 변경과 명령 실행도 개별 확인 없이 진행할 수 있습니다.'],['plan','계획 모드','Claude의 계획 모드로 전환합니다.']],
+ agy:[['request-review','검토 요청','파일 변경과 명령 실행 전에 앱에서 요청별로 승인하거나 거절합니다.'],['acceptEdits','편집 자동 허용','파일 편집은 바로 진행하고, 다른 도구는 실행 전에 확인을 받습니다.'],['plan','계획 모드','Antigravity의 계획 모드로 전환합니다.'],['always-proceed','항상 진행 · 승인 생략','이 세션의 도구 승인 확인을 생략합니다. 파일 변경과 명령 실행도 개별 확인 없이 진행할 수 있습니다.']],
  codex:[['default','기본 승인','Codex의 기본 승인·샌드박스 정책을 따릅니다.'],['read-only','읽기 전용','Codex의 읽기 전용 샌드박스를 사용합니다.'],['autoReview','자동 검토','Codex가 요청을 스스로 검토합니다. 지원하지 않는 버전에서는 적용되지 않습니다.'],['yolo','전체 접근 · 승인 생략','이 세션의 도구 승인과 Codex 샌드박스 제한을 해제합니다. 파일 변경과 명령 실행도 개별 확인 없이 진행할 수 있습니다.']]
 };
 const option=value=>({value,label:value??'자동 · 엔진 기본값'});
-export function permissionLabel(flavor,value){if(flavor==='agy'&&value==='request-review')return '검토 요청';return permissionOptions[flavor]?.find(([v])=>v===value)?.[1]??value;}
+export function permissionLabel(flavor,value){return permissionOptions[flavor]?.find(([v])=>v===value)?.[1]??value;}
 export function compactSettings(flavor,effort,mode){
  const known=permissionOptions[flavor]?.some(([value])=>value===mode);
  return {effort:({low:'낮음',medium:'보통',high:'높음',xhigh:'매우 높음',max:'최대'})[effort]??effort??'자동',
-  access:flavor==='agy'&&mode==='request-review'?'검토 요청':known?({default:'기본 승인',acceptEdits:'편집 허용',auto:'자동 판단',bypassPermissions:'승인 생략',plan:'계획 모드','read-only':'읽기 전용',autoReview:'자동 검토',yolo:'전체 허용'})[mode]:'미확인',
-  elevated:!!known&&['bypassPermissions','yolo'].includes(mode)};
+  access:known?({'request-review':'검토 요청','always-proceed':'항상 진행',default:'기본 승인',acceptEdits:'편집 허용',auto:'자동 판단',bypassPermissions:'승인 생략',plan:'계획 모드','read-only':'읽기 전용',autoReview:'자동 검토',yolo:'전체 허용'})[mode]:'미확인',
+  elevated:!!known&&['bypassPermissions','yolo','always-proceed'].includes(mode)};
 }
 export function settingsView(session,catalog){
  const flavor=session?.metadata?.flavor,current={model:session?.model??null,effort:(flavor==='codex'?session?.modelReasoningEffort:session?.effort)??null,permissionMode:session?.permissionMode??null};
@@ -25,7 +26,10 @@ export function settingsView(session,catalog){
   const chosen=listed.find(m=>m.value===current.model);
   efforts=current.model&&!chosen?[]:Array.isArray(chosen?.effortLevels)?(chosen.effortLevels.length?[null,...chosen.effortLevels.filter(v=>typeof v==='string')].map(option):[]):[null,...claudeEfforts].map(option);
  }else if(flavor==='claude'){models=[null,...(current.model&&!claudeModels.includes(current.model)?[current.model]:[]),...claudeModels].map(option);efforts=[null,...claudeEfforts].map(option);}
- if(flavor==='agy')models=geminiModels(catalog).map(m=>({value:m.modelId,label:m.name??m.modelId}));
+ if(flavor==='agy'){
+  const choices=geminiChoices(catalog);models=choices.map(({value,label})=>({value,label}));
+  efforts=(choices.find(c=>c.value===current.model)?.efforts??[]).map(option);
+ }
  const extras=[];
  if(flavor==='codex'&&catalog?.success&&Array.isArray(catalog.models)){
   const valid=catalog.models.filter(m=>typeof m.id==='string'&&m.id.length>0);
@@ -54,6 +58,12 @@ export function settingChange(session,catalog,input){
  const options=input.field==='permissionMode'?v.permissionModes:input.field==='model'?v.models:v.efforts;
  if(!options.some(o=>o.value===input.value)||input.value===v.current[input.field])throw Error('Unsupported or unchanged setting');
  if(input.field==='permissionMode')return {route:'permission-mode',body:{mode:input.value}};
+ // HAPI applies agy effort only together with a model, as one selection.
+ if(v.flavor==='agy'){
+  if(input.field==='effort')return {route:'model',body:{model:v.current.model,effort:input.value}};
+  const choice=geminiChoices(catalog).find(c=>c.value===input.value);
+  return {route:'model',body:{model:input.value,effort:choice.efforts.length?(choice.efforts.includes(v.current.effort)?v.current.effort:choice.first):null}};
+ }
  const field=input.field==='model'?'model':v.flavor==='codex'?'modelReasoningEffort':'effort';
  return {route:field==='modelReasoningEffort'?'model-reasoning-effort':field,body:{[field]:input.value}};
 }
