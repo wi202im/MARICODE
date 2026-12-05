@@ -578,3 +578,27 @@ for(const agent of ['codex','claude'])test(`${agent}: a listed session (shown or
  const f=await importFixture(t,agent,(path,id)=>[{id:'listed',metadata:{flavor:agent,path,machineId:'current',agentSessionId:id}}],['listed']);
  assert.deepEqual(await f.service[agent+'Import']('Bearer fixture',f.input,'import'),{state:'registered',id:'listed',existing:true});assert.equal(f.starts,0);
 });
+test('a Runner left without a stop marker by a terminated app is recovered only when every ownership signal is gone',async t=>{
+ const {createServer}=await import('node:http'),{accountRevision}=await import('./machine-setup.mjs');
+ const root=await mkdtemp(join(tmpdir(),'maricode-abandoned-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const hub=createServer((req,res)=>{res.setHeader('Content-Type','application/json');res.end(req.url==='/api/auth'?'{"token":"synthetic"}':'{"sessions":[]}');});
+ await new Promise(r=>hub.listen(0,'127.0.0.1',r));t.after(()=>{hub.closeAllConnections();hub.close();});
+ const c={directory:join(root,'runner'),accountConfig:join(root,'accounts'),binary:'/bin/echo',tokenFile:join(root,'token'),hubUrl:`http://127.0.0.1:${hub.address().port}`};
+ await writeFile(c.tokenFile,'synthetic');await writeFile(join(root,'env.json'),'{}');await writeFile(c.accountConfig,JSON.stringify({cwd:root,environment:join(root,'env.json'),binaries:{}}));
+ let starts=0;const signals={alive:false,online:false,active:false};
+ const deps={prepare:async(_,dir)=>{await mkdir(dir,{recursive:true});await writeFile(join(dir,'prepared.json'),JSON.stringify({cwd:root,sourceRevision:await accountRevision(c.accountConfig)}));},
+  launch:async({prepared})=>{starts++;await mkdir(join(prepared,'runner-home'),{recursive:true});await writeFile(join(prepared,'runner-home/settings.json'),'{"machineId":"own"}');await writeFile(join(prepared,'runner-home/runner.state.json'),'{"pid":4242}');return {running:true,stop:async()=>{}};},
+  connection:async()=>signals.online,hasActive:async()=>signals.active,alive:pid=>pid===4242&&signals.alive};
+ const first=createRunnerSetup(c,deps);await first.prepare();await first.start();assert.equal(starts,1);
+ const generation=c.directory,stopped=join(generation,'runner-stopped.json');
+ // The app was terminated: a new owner sees the leftover generation as unknown and does not adopt it.
+ const next=()=>createRunnerSetup(c,deps);assert.equal((await next().status()).phase,'unknown');
+ for(const key of ['alive','online','active']){signals[key]=true;await assert.rejects(next().ready('Bearer synthetic'),/review/);signals[key]=false;}
+ await writeFile(join(generation,'session-operation.json'),'{}');await assert.rejects(next().ready('Bearer synthetic'));await rm(join(generation,'session-operation.json'));
+ await rm(join(generation,'runner-home/runner.state.json'));await assert.rejects(next().ready('Bearer synthetic'),/review/);
+ await assert.rejects(access(stopped));assert.equal(starts,1);
+ await writeFile(join(generation,'runner-home/runner.state.json'),'{"pid":4242}');
+ signals.online=true;assert.equal(await next().recoverAbandoned(),false);signals.online=false;await assert.rejects(access(stopped));
+ const recovered=next();await recovered.ready('Bearer synthetic');
+ await access(stopped);assert.equal(starts,2);assert.equal((await recovered.status()).phase,'running');
+});

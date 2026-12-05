@@ -44,7 +44,8 @@ async function runnerHasActive(config){
  if(!r.ok)throw Error();const data=await r.json();if(!Array.isArray(data.sessions))throw Error();
  return data.sessions.some(s=>s.active&&s.metadata?.machineId===id);
 }
-export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRunner,connection=runnerConnected,hasActive=runnerHasActive,sessionTerminal=null,now=Date.now}={}){
+function processAlive(pid){try{process.kill(pid,0);return true;}catch(e){return e.code!=='ESRCH';}}
+export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRunner,connection=runnerConnected,hasActive=runnerHasActive,sessionTerminal=null,now=Date.now,alive=processAlive}={}){
  const url=new URL(config.hubUrl);
  if(url.protocol!=='http:'||url.hostname!=='127.0.0.1'||url.username||url.password||url.pathname!=='/'||url.search||url.hash)throw Error('Local Hub required');
  if(['directory','accountConfig','binary','tokenFile'].some(k=>typeof config[k]!=='string'||!isAbsolute(config[k])))throw Error('Absolute launcher paths required');
@@ -165,6 +166,19 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
   try{await child.stop();await writeFile(join(c.directory,'runner-stopped.json'),'{}',{mode:0o600,flag:'wx'});phase='exited';}
   catch{phase='unknown';throw Error('Stop unconfirmed');}
  }
+ // A terminated app can leave its Runner generation without runner-stopped.json, which otherwise blocks the folder forever.
+ // Only on an explicit start: never adopt or signal it, and mark it stopped only when its recorded process is gone, Hub
+ // does not see it, and nothing it ran is active or unconfirmed. Any unreadable or positive signal keeps it for review.
+ async function recoverAbandoned(){
+  if(phase!==null||child||await exists(join(c.directory,'session-operation.json'))||await exists(join(c.directory,'runner-stopped.json')))return false;
+  try{
+   const pid=JSON.parse(await readFile(join(c.directory,'runner-home','runner.state.json'),'utf8')).pid;
+   if(!Number.isSafeInteger(pid)||pid<2||alive(pid))return false;
+   if(await connection(c)!==false||await unresolvedTasks()||await hasActive(c)!==false)return false;
+  }catch{return false;}
+  await writeFile(join(c.directory,'runner-stopped.json'),'{}',{mode:0o600,flag:'wx'});
+  return true;
+ }
  async function prepareNext(options){
   const prior=await state();if(!['prepared','exited'].includes(prior))throw Error('Cannot replace this generation');
   let id;
@@ -187,7 +201,8 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
     const cfg=JSON.parse(await readFile(c.accountConfig,'utf8'));
     if(agent==='agy'&&!cfg.binaries?.agy)throw Object.assign(Error('Gemini 실행 파일을 먼저 연결하세요.'),{rejected:true,status:409});
     if(cfg.cliConnectionRequired&&agent!=='agy'){const links=await accountProfiles(c.accountConfig).list();if(agent?!links[agent]?.confirmed:!Object.values(links).some(p=>p.confirmed))throw Object.assign(Error('AI 연결에서 기존 CLI 설정 위치를 먼저 연결하세요.'),{rejected:true,status:409});}
-    const before=await state();
+    let before=await state();
+    if(before==='unknown'&&await recoverAbandoned())before=await state();
     if(before==='running'){
      if(!await refreshRequired(project,agent))return;
      await stopOwned();await prepareNext(preparation);
@@ -572,6 +587,8 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
   prepare:()=>action('unprepared','preparing',async()=>{await prepare(c.accountConfig,c.directory);phase='prepared';}),
   start:()=>action('prepared','starting',async()=>{if((await snapshot()).configuration!=='matched')throw Error('Prepared configuration changed');await launchCurrent();}),
   stop:()=>exclusive(stopOwned),
+  // Same checks as an explicit start, without preparing or launching anything.
+  recoverAbandoned:()=>exclusive(async()=>await state()==='unknown'&&recoverAbandoned()),
   reprepare:()=>exclusive(prepareNext),
   async close(){if(child?.running)await api.stop();}
  };
