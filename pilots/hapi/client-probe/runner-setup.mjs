@@ -1,3 +1,4 @@
+import {engines} from './engines.mjs';
 import {sessionTitle} from './workspace.mjs';
 // A new project folder needs a Runner restart, which is refused while sessions run; keep that reason visible.
 export const runnerSetupReason=error=>['RUNNER_ACTIVE','RUNNER_UNCONFIRMED'].includes(error?.code)?error.code:'RUNNER_SETUP';
@@ -35,7 +36,7 @@ export async function runnerConnected(config){
  // A persisted machine may appear before its RPC handlers have re-registered.
  const ready=await fetch(config.hubUrl+'/api/machines/'+encodeURIComponent(id)+'/agent-availability',{headers:{authorization},redirect:'error',signal:AbortSignal.timeout(3000)});
  if(!ready.ok)return false;const availability=await ready.json();
- return Array.isArray(availability.agents)&&availability.agents.some(a=>['claude','codex'].includes(a.agent)&&typeof a.available==='boolean');
+ return Array.isArray(availability.agents)&&availability.agents.some(a=>engines.includes(a.agent)&&typeof a.available==='boolean');
 }
 async function runnerHasActive(config){
  const id=await machineId(config);if(typeof id!=='string'||!id)throw Error('Runner identity unavailable');
@@ -182,9 +183,10 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
     if(project!==undefined&&typeof project!=='string')throw Error('Invalid project');
     let preparation;
     if(project){if(!c.projectsPath)throw Error('Projects unavailable');preparation={cwd:(await projectRegistry(c.projectsPath).get(project)).path};}
-    if(agent!==undefined&&!['codex','claude'].includes(agent))throw Error('Invalid agent');
+    if(agent!==undefined&&!engines.includes(agent))throw Error('Invalid agent');
     const cfg=JSON.parse(await readFile(c.accountConfig,'utf8'));
-    if(cfg.cliConnectionRequired){const links=await accountProfiles(c.accountConfig).list();if(agent?!links[agent]?.confirmed:!Object.values(links).some(p=>p.confirmed))throw Object.assign(Error('AI 연결에서 기존 CLI 설정 위치를 먼저 연결하세요.'),{rejected:true,status:409});}
+    if(agent==='agy'&&!cfg.binaries?.agy)throw Object.assign(Error('Gemini 실행 파일을 먼저 연결하세요.'),{rejected:true,status:409});
+    if(cfg.cliConnectionRequired&&agent!=='agy'){const links=await accountProfiles(c.accountConfig).list();if(agent?!links[agent]?.confirmed:!Object.values(links).some(p=>p.confirmed))throw Object.assign(Error('AI 연결에서 기존 CLI 설정 위치를 먼저 연결하세요.'),{rejected:true,status:409});}
     const before=await state();
     if(before==='running'){
      if(!await refreshRequired(project,agent))return;
@@ -495,12 +497,12 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
     let pending=null;
     if(resume){
      const m=resume.metadata;
-     if(!/^[a-f0-9-]{36}$/.test(resume.id??'')||resume.active!==false||!['codex','claude'].includes(m?.flavor)||m.machineId!==await machineId(c))throw Error('Resume identity unavailable');
-     const nativeKey=m.flavor==='codex'?'codexSessionId':'claudeSessionId';
+     if(!/^[a-f0-9-]{36}$/.test(resume.id??'')||resume.active!==false||!engines.includes(m?.flavor)||m.machineId!==await machineId(c))throw Error('Resume identity unavailable');
+     const nativeKey={codex:'codexSessionId',claude:'claudeSessionId',agy:'agySessionId'}[m.flavor];
      // Resume only a native record in the connected CLI. Removed legacy profiles cannot silently create a fresh conversation.
      const nativeId=m[nativeKey]??m.agentSessionId;
      // Closed before its first message: there is no CLI record to protect, and HAPI starts it fresh in the same folder.
-     const owner=!nativeId&&await neverStarted(c,resume.id)||await accountProfiles(c.accountConfig).owner(m.flavor,nativeId,m.path).catch(()=>null);
+     const owner=!nativeId&&await neverStarted(c,resume.id)||(m.flavor==='agy'?m.agyProtocol==='acp'&&typeof m.agySessionId==='string'&&/^[a-f0-9-]{36}$/.test(m.agySessionId):await accountProfiles(c.accountConfig).owner(m.flavor,nativeId,m.path).catch(()=>null));
      if(!owner&&(JSON.parse(await readFile(c.accountConfig,'utf8'))).cliConnectionRequired)throw Object.assign(Error('현재 연결한 CLI에서 이 대화의 원본 기록을 찾지 못했습니다. 기존 대화 찾기로 다시 연결하세요.'),{rejected:true,status:409,reason:'ACCOUNT_MISMATCH'});
      pending={id:resume.id,machineId:m.machineId,path:m.path,flavor:m.flavor,nativeKey,nativeId:typeof m[nativeKey]==='string'?m[nativeKey]:null,child,directory:c.directory};
     }

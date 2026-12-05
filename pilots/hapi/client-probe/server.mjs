@@ -1,3 +1,4 @@
+import {engines} from './engines.mjs';
 import {PRODUCT_VERSION} from '../../../apps/mac-launcher/version.mjs';
 import {questionDecision,requestQuestions} from './questions.mjs';
 import {uploadPayload} from './attachments.mjs';
@@ -50,7 +51,7 @@ export function allowedRoute(method,url,sessionId) {
     if(p.endsWith('/file')||p.endsWith('/file-link')||p.endsWith('/directory')){try{relativePath(url.searchParams.get('path')??'');}catch{return false;}}
     return true;
   }
-  if(method==='POST'&&p.startsWith(base+'/permissions/')&&/^\/api\/sessions\/[^/]+\/permissions\/(?:[A-Za-z0-9_-]|%3[Aa]|:)+\/(approve|deny)$/.test(p))return true;
+  if(method==='POST'&&p.startsWith(base+'/permissions/')&&/^\/api\/sessions\/[^/]+\/permissions\/(?:[A-Za-z0-9_-]|%3[Aa]|%23|:)+\/(approve|deny)$/.test(p))return true;
   // Queued (not yet delivered) messages: cancel, or steer into the running Codex turn. HAPI refuses delivered ones.
   if(p!==base+'/messages/queued-state'&&/^\/messages\/[A-Za-z0-9_-]{1,80}(\/steer)?$/.test(p.slice(base.length))&&p.startsWith(base+'/messages/')&&!url.search)return p.endsWith('/steer')?method==='POST':method==='DELETE';
   return method==='POST'&&['/messages','/messages/queued-state','/resume','/archive','/upload','/fork','/abort'].some(x=>p===base+x);
@@ -71,7 +72,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
   const taskConfig=taskTarget??handoffTarget;
   const tasks=taskTarget?createTasks(taskTarget):trialTasks;
   const projectHandoffs=taskTarget?createHandoffs({...taskTarget,directory:taskTarget.directory+'/handoffs'}):null;
-  const assets=new Map([['/manifest.webmanifest','manifest.webmanifest'],['/icon-192.png','icon-192.png'],['/icon-512.png','icon-512.png'],['/install','install.html'],['/install.mjs','install.mjs'],['/','index.html'],['/workspace','workspace/index.html'],['/workspace/','workspace/index.html'],['/workspace/style.css','workspace/style.css'],['/workspace/chat.css','workspace/chat.css'],['/workspace/vscode.css','workspace/vscode.css'],['/workspace.mjs','workspace.mjs'],['/git-status.mjs','git-status.mjs'],['/workspace-entry.mjs','workspace-entry.mjs'],['/panel-layout.mjs','panel-layout.mjs'],['/design','design/index.html'],['/design/','design/index.html'],['/design/style.css','design/style.css'],['/design/app.js','design/app.js'],['/questions.mjs','questions.mjs'],['/question-form.mjs','question-form.mjs'],['/chat-render.mjs','chat-render.mjs'],['/chat-presentation.mjs','chat-presentation.mjs'],['/settings.mjs','settings.mjs'],['/git-review.mjs','git-review.mjs'],['/composer-commands.mjs','composer-commands.mjs'],['/cli-profile-ui.mjs','cli-profile-ui.mjs'],['/command-support.mjs','command-support.mjs'],['/turn-alerts.mjs','turn-alerts.mjs'],['/branch-pin-ui.mjs','branch-pin-ui.mjs'],['/branch-rules.mjs','branch-rules.mjs'],['/file-kinds.mjs','file-kinds.mjs'],['/file-viewer.mjs','file-viewer.mjs'],['/file-tree.mjs','file-tree.mjs'],['/file-mentions.mjs','file-mentions.mjs'],['/vendor/markdown-it.mjs','vendor/markdown-it.mjs'],['/vendor/highlight.mjs','vendor/highlight.mjs'],['/vendor/hljs-github-dark.css','vendor/hljs-github-dark.css'],['/icons.mjs','icons.mjs'],['/vendor/codicons/codicon.css','vendor/codicons/codicon.css'],['/vendor/vscode-elements/bundled.js','vendor/vscode-elements/bundled.js'],['/palette.mjs','palette.mjs'],['/attachments.mjs','attachments.mjs'],['/usage-limits.mjs','usage-limits.mjs'],['/theme.mjs','theme.mjs'],['/notice.mjs','notice.mjs'],['/usage-panel.mjs','usage-panel.mjs'],['/code-editor.mjs','code-editor.mjs'],['/editor-languages.mjs','editor-languages.mjs'],['/attachment-composer.mjs','attachment-composer.mjs'],['/app.mjs','app.mjs'],['/composer-input.mjs','composer-input.mjs'],['/voice-input.mjs','voice-input.mjs'],['/claude-import-ui.mjs','claude-import-ui.mjs'],['/markdown.mjs','markdown.mjs'],['/device-login.mjs','device-login.mjs'],['/core.mjs','core.mjs'],['/quit-flow.mjs','quit-flow.mjs'],['/reconnect.mjs','reconnect.mjs'],['/workflow.mjs','workflow.mjs'],['/history.mjs','history.mjs'],['/style.css','style.css']]);
+  const assets=new Map([['/manifest.webmanifest','manifest.webmanifest'],['/icon-192.png','icon-192.png'],['/icon-512.png','icon-512.png'],['/install','install.html'],['/install.mjs','install.mjs'],['/','index.html'],['/workspace','workspace/index.html'],['/workspace/','workspace/index.html'],['/workspace/style.css','workspace/style.css'],['/workspace/chat.css','workspace/chat.css'],['/workspace/vscode.css','workspace/vscode.css'],['/workspace.mjs','workspace.mjs'],['/engines.mjs','engines.mjs'],['/git-status.mjs','git-status.mjs'],['/workspace-entry.mjs','workspace-entry.mjs'],['/panel-layout.mjs','panel-layout.mjs'],['/design','design/index.html'],['/design/','design/index.html'],['/design/style.css','design/style.css'],['/design/app.js','design/app.js'],['/questions.mjs','questions.mjs'],['/question-form.mjs','question-form.mjs'],['/chat-render.mjs','chat-render.mjs'],['/chat-presentation.mjs','chat-presentation.mjs'],['/settings.mjs','settings.mjs'],['/git-review.mjs','git-review.mjs'],['/composer-commands.mjs','composer-commands.mjs'],['/cli-profile-ui.mjs','cli-profile-ui.mjs'],['/command-support.mjs','command-support.mjs'],['/turn-alerts.mjs','turn-alerts.mjs'],['/branch-pin-ui.mjs','branch-pin-ui.mjs'],['/branch-rules.mjs','branch-rules.mjs'],['/file-kinds.mjs','file-kinds.mjs'],['/file-viewer.mjs','file-viewer.mjs'],['/file-tree.mjs','file-tree.mjs'],['/file-mentions.mjs','file-mentions.mjs'],['/vendor/markdown-it.mjs','vendor/markdown-it.mjs'],['/vendor/highlight.mjs','vendor/highlight.mjs'],['/vendor/hljs-github-dark.css','vendor/hljs-github-dark.css'],['/icons.mjs','icons.mjs'],['/vendor/codicons/codicon.css','vendor/codicons/codicon.css'],['/vendor/vscode-elements/bundled.js','vendor/vscode-elements/bundled.js'],['/palette.mjs','palette.mjs'],['/attachments.mjs','attachments.mjs'],['/usage-limits.mjs','usage-limits.mjs'],['/theme.mjs','theme.mjs'],['/notice.mjs','notice.mjs'],['/usage-panel.mjs','usage-panel.mjs'],['/code-editor.mjs','code-editor.mjs'],['/editor-languages.mjs','editor-languages.mjs'],['/attachment-composer.mjs','attachment-composer.mjs'],['/app.mjs','app.mjs'],['/composer-input.mjs','composer-input.mjs'],['/voice-input.mjs','voice-input.mjs'],['/claude-import-ui.mjs','claude-import-ui.mjs'],['/markdown.mjs','markdown.mjs'],['/device-login.mjs','device-login.mjs'],['/core.mjs','core.mjs'],['/quit-flow.mjs','quit-flow.mjs'],['/reconnect.mjs','reconnect.mjs'],['/workflow.mjs','workflow.mjs'],['/history.mjs','history.mjs'],['/style.css','style.css']]);
   const server=http.createServer(async(req,res)=>{
     const host=req.headers.host;
     const allowedOrigins=new Set(origins);
@@ -158,7 +159,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
           if(!local||u.search||req.headers['x-setup-nonce']!==setupNonce||!canUseMachine(await environment.read(),true)){res.writeHead(403).end();return;}
           if(!accountsService){res.writeHead(503,{'Content-Type':'application/json'}).end(JSON.stringify({error:'이 머신의 CLI 경로가 아직 등록되지 않았습니다.'}));return;}
           if(req.method==='GET'&&u.pathname==='/api/environment/accounts'){
-            const providers=await Promise.all(['claude','codex'].map(async agent=>({agent,...await accountsService.status(agent)})));
+            const providers=await Promise.all(engines.map(async agent=>({agent,...await accountsService.status(agent)})));
             res.setHeader('Content-Type','application/json');res.end(JSON.stringify({providers}));return;
           }
           const match=/^\/api\/environment\/accounts\/(claude|codex)\/login$/.exec(u.pathname);
@@ -340,7 +341,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
               // No spawn record exists at this point. Authentication and AI setup precede mutation.
               await runnerService.projects(req.headers.authorization);
               const input=JSON.parse(raw);
-              if(!input||Array.isArray(input)||Object.keys(input).some(k=>!['requestId','agent','project','workspace','handoffFrom'].includes(k))||!/^[a-f0-9-]{36}$/.test(input.requestId??'')||!['codex','claude'].includes(input.agent)||(input.project!==undefined&&typeof input.project!=='string')){res.writeHead(400,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:true,error:'새 세션 요청 형식을 확인해 주세요.'}));return;}
+              if(!input||Array.isArray(input)||Object.keys(input).some(k=>!['requestId','agent','project','workspace','handoffFrom'].includes(k))||!/^[a-f0-9-]{36}$/.test(input.requestId??'')||!engines.includes(input.agent)||(input.project!==undefined&&typeof input.project!=='string')){res.writeHead(400,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:true,error:'새 세션 요청 형식을 확인해 주세요.'}));return;}
               if(input.workspace)workspaceRequest(input);
               if(accountsService&&(await accountsService.status(input.agent)).state!=='connected'){res.writeHead(409,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:true,reason:'AI_SETUP',error:'선택한 AI의 설치·구독 로그인을 먼저 연결하세요.'}));return;}
               if(!input.workspace)try{await runnerService.ready(req.headers.authorization,input.project,input.agent);
@@ -452,13 +453,13 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
         if(m?.machineId!==handoffTarget.machineId||m?.path!==handoffTarget.project){res.writeHead(403).end();return;}
         }
         if(usageRoute){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({codex:await usageService.codex()}));return;}
-        const result=req.method==='POST'?await accountsService.start(u.pathname.split('/')[3]):{host:m.host??'실행 머신',localLogin,providers:await Promise.all(['claude','codex'].map(async agent=>({agent,...await accountsService.status(agent)})))};
+        const result=req.method==='POST'?await accountsService.start(u.pathname.split('/')[3]):{host:m.host??'실행 머신',localLogin,providers:await Promise.all(engines.map(async agent=>({agent,...await accountsService.status(agent)})))};
         if(req.method==='GET'&&localLogin&&runnerService?.status){try{const r=await runnerService.status();result.runner={phase:r.phase,hub:r.hub,agents:r.agents};}catch{result.runner={phase:'unknown'};}}
         res.setHeader('Content-Type','application/json');res.end(JSON.stringify(result));return;
       }
       if(taskRoute||projectsRoute){
         const input=taskRoute?JSON.parse(body.toString()):null;
-        if(taskRoute&&(!input||Object.keys(input).some(k=>!['requestId','agent','project'].includes(k))||!['codex','claude'].includes(input.agent)||!/^[a-f0-9-]{36}$/.test(input.requestId??'')||(input.project!==undefined&&typeof input.project!=='string'))){res.writeHead(400).end();return;}
+        if(taskRoute&&(!input||Object.keys(input).some(k=>!['requestId','agent','project'].includes(k))||!engines.includes(input.agent)||!/^[a-f0-9-]{36}$/.test(input.requestId??'')||(input.project!==undefined&&typeof input.project!=='string'))){res.writeHead(400).end();return;}
         // Authorize against the configured project session, never a caller-selected host/path.
         const access=await fetch(new URL(`/api/sessions/${sessions[0].id}`,target),{headers,signal:controller.signal,redirect:'error'});
         if(!access.ok){res.writeHead(access.status).end();return;}
@@ -539,8 +540,8 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
           if(state?.metadata?.flavor==='codex'){
             try{const r=await fetch(new URL(`/api/sessions/${id}/codex-models`,target),{headers,signal:AbortSignal.timeout(15000),redirect:'error'});if(r.ok)catalog=await r.json();}catch{}
           }
-          else if(state?.metadata?.flavor==='claude'&&typeof state.metadata.machineId==='string'){
-            try{const r=await fetch(new URL(`/api/machines/${encodeURIComponent(state.metadata.machineId)}/claude-models`,target),{headers,signal:AbortSignal.timeout(15000),redirect:'error'});if(r.ok)catalog=await r.json();}catch{}
+          else if(['claude','agy'].includes(state?.metadata?.flavor)&&typeof state.metadata.machineId==='string'){
+            try{const r=await fetch(new URL(`/api/machines/${encodeURIComponent(state.metadata.machineId)}/${state.metadata.flavor}-models`,target),{headers,signal:AbortSignal.timeout(15000),redirect:'error'});if(r.ok)catalog=await r.json();}catch{}
           }
           return {state,catalog};
         };
@@ -562,7 +563,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
         finally{if(changing)settingLocks.delete(id);}
         return;
       }
-      const permission=/^\/api\/sessions\/([^/]+)\/permissions\/((?:[A-Za-z0-9_-]|%3[Aa]|:)+)\/(approve|deny)$/.exec(u.pathname);
+      const permission=/^\/api\/sessions\/([^/]+)\/permissions\/((?:[A-Za-z0-9_-]|%3[Aa]|%23|:)+)\/(approve|deny)$/.exec(u.pathname);
       if(permission){
         const reject=(status,error)=>res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:true,error}));
         const payload=JSON.parse(body.toString());
@@ -620,7 +621,8 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
           const check=await fetch(new URL(`/api/sessions/${id}`,target),{headers,signal:controller.signal,redirect:'error'});
           if(!check.ok)throw Error('Session unavailable');
           const current=(await check.json()).session,m=current?.metadata;
-          if(!current||current.active||m?.path!==row?.project||!['claude','codex'].includes(m?.flavor))throw Error('Session changed');
+          if(!current||current.active||m?.path!==row?.project||!engines.includes(m?.flavor))throw Error('Session changed');
+          if(m.flavor==='agy'&&accountsService&&(await accountsService.status('agy')).state!=='connected')throw Error('Confirm Gemini CLI connection');
           resumeSource={...current,id};
           const project=(await runnerService.projects(req.headers.authorization)).find(p=>p.path===m.path&&p.available!==false);
           if(!project)throw Error('Project unavailable');

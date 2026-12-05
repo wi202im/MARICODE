@@ -81,7 +81,7 @@ test('initial AI setup needs local role and nonce, cannot change an existing log
  assert.equal((await fetch(base+'/api/environment/accounts',{headers})).status,403);
  await fetch(base+'/api/environment',{method:'POST',headers,body:JSON.stringify({revision:0,roles:{local:true,server:false,remote:false}})});
  assert.equal((await fetch(base+'/api/environment/accounts')).status,403);
- const result=await(await fetch(base+'/api/environment/accounts',{headers})).json();assert.equal(result.providers.length,2);assert.equal(result.providers[0].state,'connected');
+ const result=await(await fetch(base+'/api/environment/accounts',{headers})).json();assert.deepEqual(result.providers.map(p=>p.agent),['claude','codex','agy']);assert.equal(result.providers[0].state,'connected');
  assert.equal((await fetch(base+'/api/environment/accounts/codex/login',{method:'POST',headers,body:'{}'})).status,409);assert.equal(starts,0);
  assert.equal((await fetch(base+'/api/environment/accounts',{headers:{...headers,'x-forwarded-for':'100.1.1.1'}})).status,403);
 });

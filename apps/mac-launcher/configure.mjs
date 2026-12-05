@@ -1,3 +1,4 @@
+import {engines} from '../../pilots/hapi/client-probe/engines.mjs';
 import {projectRegistry} from '../../pilots/hapi/client-probe/project-registry.mjs';
 import {resolveHapiBinary} from './bundled-hapi.mjs';
 import {mkdir,readFile,writeFile,stat,access,rm,lstat,rename} from 'node:fs/promises';
@@ -20,7 +21,7 @@ export async function configureDesktop(input){
  const {directory,binary:selection,agent,agentBinary}=input;
  const project=input.empty?join(directory,'local-setup','working-directory'):input.project;
  const binary=resolveHapiBinary(selection);
- if((!input.empty&&!['codex','claude'].includes(agent))||![directory,project,binary,...(input.empty?[]:[agentBinary])].every(absolute))throw Error('Invalid selection');
+ if((!input.empty&&!engines.includes(agent))||![directory,project,binary,...(input.empty?[]:[agentBinary])].every(absolute))throw Error('Invalid selection');
  for(const file of [binary,...(input.empty?[]:[agentBinary])]){if(!(await stat(file)).isFile())throw Error('Executable required');await access(file,constants.X_OK);}
  if(!input.empty&&!(await stat(project)).isDirectory())throw Error('Project folder required');
  await mkdir(directory,{recursive:true,mode:0o700});
@@ -73,7 +74,7 @@ export async function changeDesktopProject({directory,project,expectedProject}){
  }
 }
 export async function addDesktopAgent({directory,agent,agentBinary}){
- if(!['codex','claude'].includes(agent)||![directory,agentBinary].every(absolute))throw Error('Invalid selection');
+ if(!engines.includes(agent)||![directory,agentBinary].every(absolute))throw Error('Invalid selection');
  const lock=join(directory,'web.lock');await mkdir(lock,{mode:0o700});
  try{
   await checkDataFormat(directory);

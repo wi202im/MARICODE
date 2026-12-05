@@ -386,7 +386,7 @@ final class MerryDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             guard message.webView === webView, desktopWorkspacePath(webView.url?.path) else { return }
             if action == "remote-start" { startRemote() } else if action == "remote-stop" { stopRemote() } else { pushRemoteState() }; return
         }
-        if action == "codex" || action == "claude" { selectedAgent = action; requestConfiguration("add-agent"); return }
+        if ["codex", "claude", "agy"].contains(action) { selectedAgent = action; requestConfiguration("add-agent"); return }
         requestConfiguration(action)
     }
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -565,10 +565,10 @@ final class MerryDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let choice = NSAlert()
         choice.messageText = "처음 사용할 AI를 선택하세요"
         choice.informativeText = "HAPI가 앱에 포함되어 있으면 자동 사용합니다. 설치된 AI 실행 파일과 작업 폴더를 선택하고, HAPI 미포함 개발 빌드만 HAPI 파일을 추가 선택합니다. Maricode 전용 계정 폴더를 만들며 기존 로그인은 복사하지 않습니다. 저장 뒤 웹 설정에서 공식 로그인을 진행하세요. 새 설치나 작업 실행은 하지 않습니다. 원격으로만 사용할 경우 취소 후 Maricode 화면을 시작하세요."
-        choice.addButton(withTitle: "Codex"); choice.addButton(withTitle: "Claude"); choice.addButton(withTitle: "취소")
+        choice.addButton(withTitle: "Codex"); choice.addButton(withTitle: "Claude"); choice.addButton(withTitle: "Gemini (Antigravity)"); choice.addButton(withTitle: "취소")
         let answer = choice.runModal()
-        guard answer == .alertFirstButtonReturn || answer == .alertSecondButtonReturn else { return }
-        let agent = answer == .alertFirstButtonReturn ? "codex" : "claude"
+        guard [.alertFirstButtonReturn, .alertSecondButtonReturn, .alertThirdButtonReturn].contains(answer) else { return }
+        let agent = answer == .alertFirstButtonReturn ? "codex" : answer == .alertSecondButtonReturn ? "claude" : "agy"
         func choose(_ title: String, folder: Bool) -> String? {
             let panel = NSOpenPanel(); panel.title = title; panel.message = title
             panel.canChooseDirectories = folder; panel.canChooseFiles = !folder; panel.allowsMultipleSelection = false
@@ -605,7 +605,7 @@ final class MerryDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
               let binaries = config["binaries"] as? [String: String] else {
             status.stringValue = "먼저 이 Mac의 AI 작업 설정을 저장하세요. 외부에서 구성한 기존 설정은 변경하지 않습니다."; return
         }
-        let missing = ["codex", "claude"].filter { binaries[$0] == nil }
+        let missing = ["codex", "claude", "agy"].filter { binaries[$0] == nil }
         let requested = selectedAgent; selectedAgent = nil
         guard let agent = requested ?? missing.first, missing.contains(agent) else { status.stringValue = "선택한 AI가 이미 등록되어 있습니다."; return }
         guard let binary = chooseAgentBinary(agent) else { return }

@@ -1,6 +1,6 @@
 import {readFile,writeFile,rename,mkdir,rm,stat,access} from 'node:fs/promises';
 import {constants} from 'node:fs';import {isAbsolute,join} from 'node:path';import {randomUUID} from 'node:crypto';
-const agents=['claude','codex'];
+import {engines as agents} from './engines.mjs';
 const absolute=p=>typeof p==='string'&&isAbsolute(p)&&!/[\u0000-\u001f]/.test(p);
 export function createAccountRegistration(configPath,candidates={}){
  const allowed=Object.fromEntries(agents.map(a=>[a,Array.isArray(candidates[a])?[...new Set(candidates[a].filter(absolute))]:[]]));

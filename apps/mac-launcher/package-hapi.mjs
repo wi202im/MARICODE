@@ -2,9 +2,9 @@ import {readFile,lstat,mkdir,copyFile,chmod,writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
-// Fixed, verified official npm darwin-arm64 artifact and its source commit archive.
-export const hapiRelease={version:'0.33.3',arch:'arm64',commit:'d9acc0c31e0d9115e09429fd788a414a522bd5c7',license:'AGPL-3.0-only'};
-export const hapiHashes=Object.freeze({hapi:'e7e2721ac7b41bfea0957e55c22c1f7e537db8385d6e6dfcd71df198f03d4686',LICENSE:'9a32109537554d51dd83792f3e9d6999376e0974d1d309cb1f922acad3946d1c','source.tar.gz':'d23df25a9b63708d4916328ffcf72fb626f8d683ca91b82bca6729cf1d73e9ae'});
+// Fixed, verified official GitHub darwin-arm64 artifact and its source commit archive.
+export const hapiRelease={version:'0.37.2',arch:'arm64',commit:'dc411fd8213c45f6821401858e435ff9a6bb251b',license:'AGPL-3.0-only'};
+export const hapiHashes=Object.freeze({hapi:'c27a005805eaf8d1f87e0a9a4c6cb5d509bbda32c339146ae2522b296e77cb36',LICENSE:'9a32109537554d51dd83792f3e9d6999376e0974d1d309cb1f922acad3946d1c','source.tar.gz':'3256f50a54bc39746f1099c62e1fd049b293af503c09e0745a49d6357ba9748a'});
 const hashes=hapiHashes;
 export async function packageHapi(source,resources){
  if(process.platform!=='darwin'||process.arch!==hapiRelease.arch)throw Error('HAPI bundle artifact is only verified for Apple Silicon');
@@ -30,10 +30,10 @@ export async function packageHapi(source,resources){
  await writeFile(join(target,'README.txt'),'HAPI '+hapiRelease.version+' (AGPL-3.0-only)\nUpstream: https://github.com/tiann/hapi\nSource commit: '+hapiRelease.commit+'\nOfficial unmodified binary. License: LICENSE. Source snapshot: source.tar.gz.\nThird-party notices: DEPENDENCY-NOTICES.txt and Bun-LICENSE.md. See the accompanying MARICODE BUILDING.txt for matching runtime source and rebuild instructions.\n');
 }
 
-// Build input extraction for the exact pinned, unmodified darwin-arm64 HAPI.
+// Build input extraction for the documented HAPI 0.33.3 rebuild only.
 // No binary is executed and no file is written by this helper.
 export function extractBundledTunwg(hapi){
- if(createHash('sha256').update(hapi).digest('hex')!==hashes.hapi)throw Error('HAPI artifact digest mismatch');
+ if(createHash('sha256').update(hapi).digest('hex')!=='e7e2721ac7b41bfea0957e55c22c1f7e537db8385d6e6dfcd71df198f03d4686')throw Error('HAPI artifact digest mismatch');
  const tool=hapi.subarray(132422690,132422690+10921970);
  if(createHash('sha256').update(tool).digest('hex')!=='4ff96e3ff7271a1bb940c8e7e071900d2135b483baab387d4f8ba8dc2ddd333a')throw Error('Embedded tunwg digest mismatch');
  return Buffer.from(tool);

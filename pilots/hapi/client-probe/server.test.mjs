@@ -8,6 +8,8 @@ test('proxy is limited to one test session and relative file reads',()=>{
   assert.equal(allowedRoute('GET',url(`/api/sessions/${id}/directory?path=notes-link`),id),true);
   for(const p of ['/api/sessions/another/messages','/api/machines',`/api/sessions/${id}/file?path=../auth`,`/api/events?sessionId=${id}&token=secret`,`/api/events?sessionId=${id}&all=true`])assert.equal(allowedRoute('GET',url(p),id),false);
   assert.equal(allowedRoute('POST',url(`/api/sessions/${id}/permissions/x/approve`),id),true);
+  assert.equal(allowedRoute('POST',url(`/api/sessions/${id}/permissions/tool%23request/approve`),id),true);
+  assert.equal(allowedRoute('POST',url(`/api/sessions/${id}/permissions/tool%2Frequest/approve`),id),false);
   assert.equal(allowedRoute('POST',url(`/api/sessions/${id}/permissions/x/approve/extra`),id),false);
 });
 test('no implicit Hub credentials; cross-origin mutation never reaches upstream',async t=>{
@@ -154,7 +156,7 @@ test('account routes require Hub authorization, deny remote login and reject arb
  assert.equal((await post('{}',{Host:'remote.test',Origin:'https://remote.test'})).status,403);assert.equal(starts,0);
  assert.equal((await post('{}',{'X-Forwarded-For':'100.64.0.1'})).status,403);assert.equal(starts,0);
  assert.equal((await post('{}')).status,200);assert.equal(starts,1);
- const r=await fetch(origin+'/api/accounts',{headers:{Authorization:'Bearer synthetic'}});assert.equal((await r.json()).providers.length,2);
+ const r=await fetch(origin+'/api/accounts',{headers:{Authorization:'Bearer synthetic'}});assert.deepEqual((await r.json()).providers.map(p=>p.agent),['claude','codex','agy']);
 });
 
 test('archive authenticates, checks displayed state, and does not replay an uncertain request',async t=>{

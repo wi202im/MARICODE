@@ -32,7 +32,7 @@ Copy Maricode.app to Applications, then eject this disk image.
 ${PRODUCT_VERSION==='1.1.0'?'IMPORTANT 1.1.0: Quit the previous app before replacement. First launch clears previous Maricode app data ONCE (app conversations, registrations, roles and connections). External project files and Claude/Codex CLI settings/original sessions are preserved. Set up roles and reconnect your CLI afterwards. Later launches preserve new data.':''}
 ${signed?'This app has a Developer ID signature and an Apple notarization ticket. The unchanged HAPI source archive is provided alongside this release.':'This build has an ad-hoc signature, not a Developer ID signature or notarization.'}
 Keep the matching product/runtime sources, BUILDING.txt, NOTICES.txt and checksums with this release.
-HAPI 0.33.3 and Node are included. Claude/Codex installation and official login are separate.
+HAPI 0.37.2 and Node are included. Claude, Codex and Antigravity CLI installation and official login are separate.
 Quit active work and stop the app before replacing an existing copy.
 Keep application data outside the app; replacing the app does not migrate or delete it.
 Do not run the app from the read-only disk image.

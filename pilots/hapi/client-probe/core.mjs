@@ -7,6 +7,7 @@ export function messageView(message) {
   if(e?.role==='user')return {role:'user',text:typeof p==='string'?p:p?.type==='text'?p.text:'[첨부 또는 지원하지 않는 입력]'};
   if(e?.role!=='agent')return null;
   if(p?.type==='codex'&&['message','error'].includes(p.data?.type)&&typeof p.data.message==='string')return {role:'agent',text:p.data.message};
+  if(p?.type==='output'&&p.data?.type==='agy_message'&&typeof p.data.content==='string')return {role:'agent',text:p.data.content};
   if(p?.type==='output'&&p.data?.type==='assistant') {
     const c=p.data.message?.content;
     const text=typeof c==='string'?c:Array.isArray(c)?c.filter(x=>x.type==='text').map(x=>x.text).join('\n'):'';

@@ -1,10 +1,10 @@
 export function requestQuestions(engine,request){
- if(!((engine==='claude'&&request.tool==='AskUserQuestion')||(engine==='codex'&&request.tool==='request_user_input')))return null;
+ if(!((['claude','agy'].includes(engine)&&request.tool==='AskUserQuestion')||(engine==='codex'&&request.tool==='request_user_input')))return null;
  const qs=request.arguments?.questions;
  if(request.arguments?.url||!Array.isArray(qs)||!qs.length||qs.length>4)return null;
  const rows=qs.map((q,i)=>{
   if(!q||q.isSecret||q.is_secret||q.secret||q.inputType==='password'||typeof q.question!=='string'||q.question.length>2000)return null;
-  const key=engine==='claude'?String(i):q.id;if(typeof key!=='string'||!key||key.length>200||['__proto__','constructor','prototype'].includes(key))return null;
+  const key=engine==='codex'?q.id:String(i);if(typeof key!=='string'||!key||key.length>200||['__proto__','constructor','prototype'].includes(key))return null;
   if(q.options!==undefined&&(!Array.isArray(q.options)||q.options.length>12||q.options.some(o=>typeof o?.label!=='string'||!o.label||o.label.length>300)))return null;
   return {key,question:q.question,multiple:q.multiSelect===true||q.multiple===true,options:q.options??[]};
  });

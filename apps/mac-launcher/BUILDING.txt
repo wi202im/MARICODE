@@ -11,11 +11,12 @@ the official distribution checksum. No npm dependencies are needed for
 MARICODE's own build; the web client uses Node built-ins and browser APIs.
 
 Prepare a HAPI artifact directory containing:
-- hapi: official @twsxtd/hapi-darwin-arm64 0.33.3 binary from npm
+- hapi: official HAPI 0.37.2 binary extracted from hapi-darwin-arm64.tar.gz
+  https://github.com/tiann/hapi/releases/tag/v0.37.2
 - LICENSE: HAPI license at the commit below
 - source.tar.gz: GitHub source archive for that same commit
 Upstream: https://github.com/tiann/hapi
-Commit: d9acc0c31e0d9115e09429fd788a414a522bd5c7
+Commit: dc411fd8213c45f6821401858e435ff9a6bb251b
 apps/mac-launcher/package-hapi.mjs pins all three SHA-256 hashes and rejects
 different artifacts. Existing app bundles include these files under
 Contents/Resources/hapi before signing; signed releases provide the source
@@ -58,12 +59,12 @@ Both variables are required together; failed signing/notarization never falls
 back to ad-hoc. Only the new staging copy is modified. Node/HAPI are signed
 with hardened runtime, timestamp and allow-jit (without get-task-allow), then
 the app is sealed. The exact original HAPI source archive is preserved as
-HAPI-0.33.3-source.tar.gz with its checksum alongside the DMG, not inside the
+HAPI-0.37.2-source.tar.gz with its checksum alongside the DMG, not inside the
 app/DMG: that upstream source archive also contains unsigned development
 binaries. Publish this archive with every signed release. License/notices stay
 inside the app. Original input hashes remain in hapi/release.json; its
 codeSignedBinarySha256 describes the re-signed executable. Use the original
-npm artifact, not the re-signed installed executable, as a fresh build input.
+official upstream artifact, not the re-signed installed executable, as a fresh build input.
 
 The packager submits/staples/validates the app first, then signs and notarizes
 the DMG. Gatekeeper assessments must pass. DMG checksums are calculated only
@@ -123,7 +124,7 @@ from the installed app and do not change application data.
 
 The upstream relink instructions are preserved in Bun-LICENSE.md. Bun source
 includes its build scripts and WebKit source includes JavaScriptCore, WTF,
-bmalloc, WebCore and Tools/Scripts/build-webkit. HAPI source build was exercised on Apple Silicon using the embedded Bun
+bmalloc, WebCore and Tools/Scripts/build-webkit. The previous HAPI 0.33.3 source build was exercised on Apple Silicon using the embedded Bun
 1.4.4 runtime: frozen-lockfile install with --ignore-scripts, build:web,
 hub generate:embedded-web-assets and cli build:exe:allinone. The resulting
 CLI reported HAPI 0.33.3 and embedded Bun 1.4.4+38afee6c8. The rebuilt Hub authenticated and its Runner connected in an isolated local
@@ -132,7 +133,7 @@ on restart using the supported reprepare/start sequence. AI conversations
 and byte-for-byte reproduction were not tested for this rebuild.
 The source lockfile was unchanged.
 
-Important build input: build:single-exe calls download:tunwg, whose URLs use
+Historical HAPI 0.33.3 build input: build:single-exe calls download:tunwg, whose URLs use
 latest rather than a pinned release. Do not treat that download as reproducing
 the shipped executable. Our test reused the arm64 tunwg file extracted by an
 earlier official HAPI run, verified its entire byte sequence exists inside
@@ -215,7 +216,7 @@ Publish the matching product source, Bun/WebKit archives, BUILDING.txt,
 NOTICES.txt, LICENSE and SHA256SUMS with each DMG. GitHub release attachments
 are flat; local dmg.mjs puts the two runtime archives in upstream-sources/.
 For Developer ID releases, the HAPI matching source archive is a separate
-HAPI-0.33.3-source.tar.gz release attachment, outside the installed app.
+HAPI-0.37.2-source.tar.gz release attachment, outside the installed app.
 Its original digest is recorded in Contents/Resources/hapi/release.json. Node source is available from
 https://nodejs.org/dist/v26.12.1/ and its complete notices are bundled.
 

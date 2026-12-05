@@ -1,3 +1,5 @@
+import {engineName} from '../engines.mjs';
+import {agyAccountLabel} from '../workspace-entry.mjs';
 import {setupProgress} from './progress.mjs';
 import {takeSetupKey} from './setup-key.mjs';
 // Only the Mac app can open this page with the key (see setup-key.mjs); without it nothing is read or changed.
@@ -23,7 +25,7 @@ async function accounts(){
  if(accountBusy||!state?.roles.local)return;accountBusy=true;checkedProviders=null;progress();$('check-ai').disabled=true;$('ai-status').textContent='현재 실행 머신에서 확인 중…';
  try{const r=await fetch('/api/environment/accounts',{headers:{'X-Setup-Nonce':setupKey}});if(!r.ok)throw Error('AI 상태를 확인하지 못했습니다. 환경 설정과 CLI 등록을 확인하세요.');const result=await r.json();checkedProviders=result.providers;progress();
  const labels={'not-configured':'이 AI의 실행 경로 미등록 · 사용하려는 AI만 등록하세요','configuration-error':'실행 환경 설정 오류 · 경로와 작업 폴더를 확인하세요',connected:'구독 로그인 확인', 'signed-out':'로그인 필요','not-installed':'설치된 CLI를 찾지 못함','other-auth':'다른 인증 방식 · 자동 변경 안 함',unknown:'확인 실패 · 기존 인증 유지'};
- $('ai-list').replaceChildren(...result.providers.map(p=>{const card=document.createElement('article'),title=document.createElement('h3'),status=document.createElement('p'),button=document.createElement('button');title.textContent=p.agent==='claude'?'Claude Code':'Codex';status.textContent=labels[p.state]??labels.unknown;button.textContent=p.loginPending?'로그인 진행 상태 확인 필요':'공식 로그인 시작';button.disabled=p.state!=='signed-out'||p.loginPending;button.onclick=async()=>{if(accountBusy)return;accountBusy=true;for(const b of $('ai-list').querySelectorAll('button'))b.disabled=true;
+ $('ai-list').replaceChildren(...result.providers.map(p=>{const card=document.createElement('article'),title=document.createElement('h3'),status=document.createElement('p'),button=document.createElement('button');title.textContent=p.agent==='claude'?'Claude Code':engineName(p.agent);status.textContent=p.agent==='agy'?agyAccountLabel(p.state):labels[p.state]??labels.unknown;button.hidden=p.agent==='agy';button.textContent=p.loginPending?'로그인 진행 상태 확인 필요':'공식 로그인 시작';button.disabled=p.state!=='signed-out'||p.loginPending;button.onclick=async()=>{if(accountBusy)return;accountBusy=true;for(const b of $('ai-list').querySelectorAll('button'))b.disabled=true;
  try{const r=await fetch(`/api/environment/accounts/${p.agent}/login`,{method:'POST',headers:{'Content-Type':'application/json','X-Setup-Nonce':setupKey},body:'{}'});if(!r.ok)throw Error();$('ai-status').textContent='Mac 공식 로그인 창에서 완료한 뒤 상태를 다시 확인하세요.';}
  catch{$('ai-status').textContent='시작 결과를 확인하지 못했습니다. 재시도 전에 상태를 확인하세요.';}finally{accountBusy=false;}};card.append(title,status,button);return card;}));$('ai-status').textContent='확인 완료. 기존 인증은 변경하지 않았습니다.';
  }catch(e){$('ai-status').textContent=e.message;}finally{accountBusy=false;$('check-ai').disabled=false;}
@@ -39,7 +41,7 @@ async function paths(){
   if(!r.ok)throw Error();const result=await r.json();
   for(const p of result.providers){
    const card=document.createElement('article'),title=document.createElement('h4'),info=document.createElement('p');
-   title.textContent=p.agent==='claude'?'Claude Code':'Codex';card.append(title,info);
+   title.textContent=p.agent==='claude'?'Claude Code':engineName(p.agent);card.append(title,info);
    if(p.registered)info.textContent='등록됨: '+p.path;
    else if(!p.candidates.length)info.textContent='허용된 실행 파일이 없습니다. 실행 프로그램의 후보 경로 설정이 필요합니다. 자동 설치하지 않습니다.';
    else{

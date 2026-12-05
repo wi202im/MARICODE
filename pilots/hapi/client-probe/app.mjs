@@ -1,3 +1,4 @@
+import {engines,engineName} from './engines.mjs';
 import {setupVoiceInput} from './voice-input.mjs';
 import {setupPanelLayout} from './panel-layout.mjs';
 import {cliProfileControls} from './cli-profile-ui.mjs';
@@ -27,7 +28,7 @@ import {createPalette,createFind} from './palette.mjs';
 import {compactSettings,permissionLabel,modelReadout,settingsControls,settingsDraft,modelListNotice} from './settings.mjs';
 import {saveDeviceLogin,clearDeviceLogin,restoreDeviceLogin,refreshDeviceLogin,readDeviceLogin,deviceLabel,validServerId,deviceLoginKey} from './device-login.mjs';
 import {renderMarkdown,copyButton} from './markdown.mjs';
-import {draftRunnerLabel,draftAccountView,recentWorkspaceSession,readWorkspaceSession,saveWorkspaceSession,workspaceSelection,sessionProject,draftProjectSelection,displayPreferences,createChatDrafts,moreBelow} from './workspace-entry.mjs';
+import {agyAccountLabel,draftRunnerLabel,draftAccountView,recentWorkspaceSession,readWorkspaceSession,saveWorkspaceSession,workspaceSelection,sessionProject,draftProjectSelection,displayPreferences,createChatDrafts,moreBelow} from './workspace-entry.mjs';
 import {createReadRecovery,connectionFailure,desktopRelogin} from './reconnect.mjs';
 import {sessionPresentation,workspaceHierarchy,workspaceChrome,inlineDefaultWorkspace,relativeTime,rowStatus} from './workspace.mjs';
 import {createHistory} from './history.mjs';
@@ -98,7 +99,7 @@ if(fileTree)$('up').hidden=true;
 // Commands the chat cannot carry run in the official CLI on the same session (HAPI `resume`): Claude moves there until
 // the app sends again; Codex shares the running session. The typed command is copied for pasting.
 async function openSessionTerminal(command=''){
- if(terminalBusy||!sessionId||!sessionTerminalEnabled)return;
+ if(terminalBusy||!sessionId||!sessionTerminalEnabled||session?.metadata?.flavor==='agy')return;
  let copied=false;if(command)try{navigator.clipboard.writeText(command).catch(()=>{});copied=true;}catch{}
  terminalBusy=true;render();const owner=sessionId;
  try{const r=await api('/api/session-terminal',{method:'POST',body:{id:owner}});if(owner!==sessionId)return;
@@ -108,6 +109,7 @@ async function openSessionTerminal(command=''){
  finally{terminalBusy=false;render();}
 }
 function offerTerminal(command){
+ if(session?.metadata?.flavor==='agy'){notice('이 명령은 Gemini 대화 화면에서 지원되지 않습니다.');return;}
  let box=$('terminal-offer');if(!box){box=document.createElement('div');box.id='terminal-offer';box.className='terminal-offer';box.setAttribute('role','status');$('composer-activity').before(box);}
  const text=document.createElement('p'),open=document.createElement('button'),close=document.createElement('button');
  text.textContent=`${command.split(/\s/)[0]}는 공식 CLI 화면이 필요한 명령입니다. 같은 세션을 터미널에서 열어 입력하세요. 대화는 이 앱에도 이어서 기록됩니다.`;
@@ -139,8 +141,8 @@ function render(){
   const waiting=Object.keys(session?.agentState?.requests??{}).length;
   const inTerminal=session?.active&&session.agentState?.controlledByUser===true;
   $('session-state').textContent=!session?'상태 확인 중':!connected?'연결 끊김 · 표시된 내용은 마지막 확인 상태':!session.active?'실행 종료 · 메시지를 보내면 같은 세션으로 이어집니다':inTerminal?'터미널에서 사용 중 · 앱에서 보내면 세션이 앱으로 돌아옵니다':waiting?'승인 대기 · 아래 요청 내용을 확인해 주세요':session.thinking?'답변 작성 중':'실행 중 · 입력 대기';
-  if($('menu-terminal')){$('menu-terminal').hidden=!sessionTerminalEnabled||!session;$('menu-terminal').disabled=terminalBusy||!connected;}
-  if($('open-terminal')){$('terminal-controls').hidden=!sessionTerminalEnabled;$('open-terminal').disabled=terminalBusy||!connected||!session||inTerminal;$('terminal-state').textContent=inTerminal?'지금 터미널에서 이 세션을 쓰고 있습니다.':'';}
+  if($('menu-terminal')){$('menu-terminal').hidden=!sessionTerminalEnabled||!session||session.metadata?.flavor==='agy';$('menu-terminal').disabled=terminalBusy||!connected;}
+  if($('open-terminal')){$('terminal-controls').hidden=!sessionTerminalEnabled||session?.metadata?.flavor==='agy';$('open-terminal').disabled=terminalBusy||!connected||!session||inTerminal;$('terminal-state').textContent=inTerminal?'지금 터미널에서 이 세션을 쓰고 있습니다.':'';}
   $('send').disabled=!!voiceInput?.active||!!attachmentComposer?.uncertain||!!session?.resumeUnconfirmed||!!settingsPending()||busy||!connected||!session||waiting>0||!!actions?.pending;
   // While the engine works a sent message waits in HAPI's queue; stop asks the engine to end the current turn.
   if($('stop')){$('stop').hidden=!(session?.active&&session.thinking);$('stop').disabled=stopping||!connected;}
@@ -163,7 +165,7 @@ function render(){
   renderWorkflow();
   const scroller=$('conversation-history')??$('messages'),nearBottom=scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<90;
   const canFork=workspaceLayout&&session?.metadata?.capabilities?.conversationHistory?.forkAtMessage===true&&session.active&&!session.thinking&&!busy&&!actions?.pending;
-  renderConversation($('messages'),messages,{engine:session?.metadata?.flavor==='claude'?'Claude':'Codex',session,onFork:canFork?forkAt:null,onDiff:fileTabs?change=>{fileTabs.openDiff(change);if(compactSidebar.matches)workspacePanel('chat');}:null,onGitReview:workspaceLayout?()=>{revealInPanel('git-review');gitReview?.load?.(true);}:null,queued:{ids:queuedIds,busy:queueBusy,steer:session?.metadata?.flavor==='codex',onCancel:cancelQueued,onSteer:steerQueued,onInterrupt:session?.metadata?.flavor==='claude'?()=>stopTurn('중지를 요청했습니다. 대기 중인 메시지가 바로 이어서 전달됩니다. 이미 바뀐 파일은 되돌리지 않습니다.'):null,stopping}});finder?.refresh();
+  renderConversation($('messages'),messages,{engine:engineName(session?.metadata?.flavor),session,onFork:canFork?forkAt:null,onDiff:fileTabs?change=>{fileTabs.openDiff(change);if(compactSidebar.matches)workspacePanel('chat');}:null,onGitReview:workspaceLayout?()=>{revealInPanel('git-review');gitReview?.load?.(true);}:null,queued:{ids:queuedIds,busy:queueBusy,steer:session?.metadata?.flavor==='codex',onCancel:cancelQueued,onSteer:steerQueued,onInterrupt:session?.metadata?.flavor==='claude'?()=>stopTurn('중지를 요청했습니다. 대기 중인 메시지가 바로 이어서 전달됩니다. 이미 바뀐 파일은 되돌리지 않습니다.'):null,stopping}});finder?.refresh();
   usagePanel?.render();
   if(workspaceLayout){const usage=contextUsage(messages),k=v=>v>=1000?Math.round(v/1000)+'K':String(v),el=$('context-usage');
    el.hidden=!usage;el.textContent=usage?`컨텍스트 ${k(usage.used)}${usage.window?` / ${k(usage.window)} · ${Math.round(usage.used/usage.window*100)}%`:''}`:'';
@@ -404,7 +406,7 @@ $('send-form').addEventListener('submit',async e=>{
     if(chatCommandName(text)){
       let catalog=null;try{catalog=await api(base()+'/slash-commands');}catch{}
       if(mine!==epoch)return;
-      if(!catalog?.success||!chatCommandSupported(session?.metadata?.flavor,text,catalog.commands)){offerTerminal(text);notice('채팅으로 보내지 않았습니다. 입력은 그대로 있습니다.');return;}
+      if(!catalog?.success||!chatCommandSupported(session?.metadata?.flavor,text,catalog.commands)){notice('채팅으로 보내지 않았습니다. 입력은 그대로 있습니다.');offerTerminal(text);return;}
     }
     await refresh();if(mine!==epoch||!connected)return;
     if(branchPin&&(await branchPin.beforeSend(sessionId)!=='send'||mine!==epoch))return;
@@ -1038,6 +1040,7 @@ function renderTaskCreation(){
  const valid=mode==='new'?!!$('task-worktree-name').value.trim()&&!!$('task-branch').value:mode==='existing'?!!$('task-worktree').value:!git||!!$('task-branch').value||!draftOptions?.branches.length;
  $('create-task').disabled=draftDefaultsLoading||taskCreating||importPending||!!pending&&!draftContinue||!taskProjectsReady||draftLoading||!draftOptions||!valid;
  $('create-task').textContent=draftContinue?'준비된 폴더에서 대화 시작':'새 대화 시작';
+ const agyOption=$('task-agent').querySelector('option[value=agy]');if(agyOption)agyOption.disabled=importing;
  document.querySelector('.task-create-heading h2').textContent=importing?'기존 대화 가져오기':'새 대화';
  $('draft-workspace-refresh').disabled=taskCreating||draftLoading||!!pending;
  $('draft-add-project').disabled=taskCreating||importPending||!!pending;
@@ -1047,7 +1050,7 @@ function renderTaskCreation(){
  $('draft-target').hidden=importing||!!project?.general||(mode==='current'&&draftWorkspace().mode==='current');
  $('task-agent').disabled=taskCreating||importPending||!!pending;
  renderDraftAccount();
- $('draft-target').textContent=(project?.projectLabel??project?.label??'프로젝트 미선택')+' → '+(mode==='new'?'새 작업공간':mode==='existing'?'기존 워크트리':project?.workspaceLabel??'기본 작업공간')+' → '+($('task-agent').value==='claude'?'Claude':'Codex')+'\n'+(target??'작업 위치 확인 중')+(git?'\n브랜치: '+(mode==='new'?$('task-worktree-name').value.trim()||'이름 입력':mode==='existing'?draftOptions?.worktrees.find(w=>w.key===$('task-worktree').value)?.branch:$('task-branch').value||'분리된 HEAD'):'');
+ $('draft-target').textContent=(project?.projectLabel??project?.label??'프로젝트 미선택')+' → '+(mode==='new'?'새 작업공간':mode==='existing'?'기존 워크트리':project?.workspaceLabel??'기본 작업공간')+' → '+engineName($('task-agent').value)+'\n'+(target??'작업 위치 확인 중')+(git?'\n브랜치: '+(mode==='new'?$('task-worktree-name').value.trim()||'이름 입력':mode==='existing'?draftOptions?.worktrees.find(w=>w.key===$('task-worktree').value)?.branch:$('task-branch').value||'분리된 HEAD'):'');
 }
 async function createTask(checkOnly){
  if(taskCreating||busy||!token||claudeImportPanel?.blocksCreation)return;
@@ -1136,7 +1139,7 @@ if(workspaceLayout){
   try{sessionStorage.setItem('hapi-trial-held-task:'+request.requestId,JSON.stringify(request));sessionStorage.removeItem(taskPendingKey);draftMessage='기존 기록은 보존했습니다.';renderTaskCreation();}catch{draftMessage='보관하지 못했습니다.';renderTaskCreation();}
  };
  $('session-entry-new').onclick=()=>{if(taskCreating||claudeImportPanel?.pending)return;draftSessionMode='new';renderTaskCreation();};
- $('session-entry-import').onclick=()=>{if($('session-entry-import').disabled)return;draftSessionMode='import';draftDefaultsSerial++;draftDefaultsLoading=false;draftInherited=null;if(projectCatalog.find(p=>p.key===draftProject)?.general){draftProject=projectCatalog.find(p=>!p.general).key;renderDraftLocations();loadWorkspaceChoices();}renderTaskCreation();refreshDraftAccount();};
+ $('session-entry-import').onclick=()=>{if($('session-entry-import').disabled)return;draftSessionMode='import';if($('task-agent').value==='agy')$('task-agent').value='codex';draftDefaultsSerial++;draftDefaultsLoading=false;draftInherited=null;if(projectCatalog.find(p=>p.key===draftProject)?.general){draftProject=projectCatalog.find(p=>!p.general).key;renderDraftLocations();loadWorkspaceChoices();}renderTaskCreation();refreshDraftAccount();};
  $('create-task').onclick=()=>createTask(false);$('check-task').onclick=()=>createTask(true);
  for(const id of ['task-mode','task-branch','task-worktree','task-worktree-name'])$(id).addEventListener(id==='task-worktree-name'?'input':'change',renderTaskCreation);
  $('draft-workspace-refresh').onclick=loadWorkspaceChoices;$('draft-account-check').onclick=refreshDraftAccount;
@@ -1152,7 +1155,7 @@ function settingsCurrent(){return {model:session?.model??null,effort:(session?.m
 function renderSettings(){
  if(!workspaceLayout)return;
  const current=settingsCurrent(),pending=settingsPending(),label=v=>v??'자동 (실제 값 미확정)';
- $('model-name').textContent=({claude:'Claude',codex:'Codex'})[session?.metadata?.flavor]??'에이전트';
+ $('model-name').textContent=engineName(session?.metadata?.flavor);
  const extraOn=settingsOwner===sessionId?(settingsData?.extras??[]).filter(e=>e.current==='fast'||e.current==='plan').map(e=>e.current==='fast'?'Fast':'계획'):[];
  const view=settingsOwner===sessionId?settingsData:null,modelInfo=modelReadout(session,view,messages);
  // The chip shows the value only; where it came from stays in the tooltip.
@@ -1252,9 +1255,9 @@ async function refreshAccounts(){
   $('account-host').textContent=`확인 대상: ${data.host}`;
   const labels={'connection-required':'기존 CLI 설정 연결 필요',connected:'구독 로그인 확인', 'signed-out':'로그인 필요', 'not-installed':'설치 경로에서 CLI를 찾지 못함','other-auth':'다른 인증 방식 사용 중 · 자동 변경 안 함','not-configured':'아직 연결하지 않은 AI',unknown:'상태 확인 실패 · 기존 인증을 변경하지 않음'};
   $('account-list').replaceChildren(...data.providers.map(p=>{
-   const card=document.createElement('article'),h=document.createElement('h3'),status=document.createElement('p'),button=document.createElement('button');h.textContent=p.agent==='claude'?'Claude Code':'Codex';status.textContent=labels[p.state]??labels.unknown;
+   const card=document.createElement('article'),h=document.createElement('h3'),status=document.createElement('p'),button=document.createElement('button');h.textContent=p.agent==='claude'?'Claude Code':engineName(p.agent);status.textContent=p.agent==='agy'?agyAccountLabel(p.state):labels[p.state]??labels.unknown;
    const note=document.createElement('small');note.textContent=p.loginPending?'로그인 창 실행/진행 중입니다. Mac에서 완료한 뒤 상태를 다시 확인하세요.':data.localLogin?'계정 식별 정보는 공식 CLI에서 확인하세요.':'새 로그인은 해당 서버 Mac에서 진행해 주세요.';
-   button.textContent='연결한 CLI로 공식 로그인';button.disabled=!data.localLogin||p.state!=='signed-out'||p.loginPending;button.onclick=()=>startAccountLogin(p.agent);card.append(h,status,note);const prof=profiles?.[p.agent];if(prof)card.append(accountProfileControls(p.agent,prof,status,data.localLogin));card.append(button);return card;
+   button.textContent='연결한 CLI로 공식 로그인';button.hidden=p.agent==='agy';button.disabled=!data.localLogin||p.state!=='signed-out'||p.loginPending;button.onclick=()=>startAccountLogin(p.agent);card.append(h,status,note);const prof=profiles?.[p.agent];if(prof)card.append(accountProfileControls(p.agent,prof,status,data.localLogin));card.append(button);return card;
   }));$('account-notice').textContent='상태 확인 완료. 기존 로그인은 그대로 사용합니다.';
  }catch{if(auth===token)$('account-notice').textContent='계정 상태를 확인하지 못했습니다. 연결과 서버 설정을 확인해 주세요.';}
  finally{accountsBusy=false;$('refresh-accounts').disabled=false;}
@@ -1313,7 +1316,7 @@ if(workspaceLayout){
   ...(pairingEnabled?[{group:'동작',label:'다른 기기 연결',keywords:'pair qr 연결 코드 원격 remote 기기 주소 https',run:()=>openPairing()}]:[]),
   // Conversations that need the user come first: approval, then finished-unseen, then working.
   ...trialSessions.map(s=>({s,status:rowStatus(sessionPresentation(s,sessionCards.get(s.id)?.snapshot).state,unseenDone.has(s.id)&&s.id!==sessionId)})).sort((a,b)=>paletteRank(a.status)-paletteRank(b.status))
-   .map(({s,status})=>({group:'대화',label:s.displayName??s.label,detail:[s.agent==='claude'?'Claude':s.agent==='codex'?'Codex':'',status.label,s.projectLabel].filter(Boolean).join(' · '),run:()=>selectSession(s.id)})),
+   .map(({s,status})=>({group:'대화',label:s.displayName??s.label,detail:[s.agent?engineName(s.agent):'',status.label,s.projectLabel].filter(Boolean).join(' · '),run:()=>selectSession(s.id)})),
   ...shortcuts.map(([k,l])=>({group:'단축키',label:l,hint:k,keywords:'shortcut 단축키',run:()=>{}}))]});
  // Shortcuts only open existing UI; IME composition and modifier-less keys are left alone.
  document.addEventListener('keydown',e=>{
@@ -1339,7 +1342,7 @@ function renderProjects(){if(workspaceLayout&&$('project-list')){cardSignature='
 
 if(workspaceLayout){
  const bridge=window.webkit?.messageHandlers?.maricode;
- try{const agent=sessionStorage.getItem('maricode-new-session-agent');if(['codex','claude'].includes(agent))$('task-agent').value=agent;}catch{}
+ try{const agent=sessionStorage.getItem('maricode-new-session-agent');if(engines.includes(agent))$('task-agent').value=agent;}catch{}
  if(bridge){$('add-project').hidden=false;$('add-project').onclick=()=>bridge.postMessage('add-project');
   $('prepare-task-agent').onclick=async()=>{const found=draftAccount?.found;if(found&&draftAccount?.provider?.state==='connection-required'){$('prepare-task-agent').disabled=true;try{await api('/api/account-profiles',{method:'POST',body:{action:'connect',agent:draftAccount.agent,source:found.source,confirm:true,create:!found.exists,mode:found.mode}});await refreshDraftAccount();}catch(e){draftAccount={...draftAccount,error:e.message||'연결 결과를 확인하지 못했습니다. 상태를 다시 확인하세요.'};renderDraftAccount();}return;}
    if(draftAccount?.provider?.state==='connection-required'){openAccounts();return;}try{sessionStorage.setItem('maricode-new-session-agent',$('task-agent').value);}catch{}bridge.postMessage($('task-agent').value);};

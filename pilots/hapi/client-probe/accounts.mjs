@@ -1,9 +1,10 @@
+import {agyAccountSettings,agyEnvironment,agyVersion} from './agy.mjs';
+import {engines as agents} from './engines.mjs';
 import {accountProfiles} from './account-profiles.mjs';
 import {execFile,spawn} from 'node:child_process';
 import {readFile,writeFile,mkdir,rm,access,stat,open as openFile} from 'node:fs/promises';
 import {join,isAbsolute} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-const agents=['claude','codex'];
 const quote=s=>"'"+s.replaceAll("'","'\\''")+"'";
 export function accountStatus(agent,result){
  if(result.missing)return {state:'not-installed'};
@@ -39,14 +40,29 @@ const statusArgs=agent=>agent==='claude'?['auth','status','--json']:['login','st
 export function createAccounts(configPath,{run=runStatus,open=openTerminal}={}){
  const starting=new Set();
  const checkAgent=agent=>{if(!agents.includes(agent))throw Error('Unknown agent');};
+ async function agyStatus(c){
+  const options={env:agyEnvironment(c.env),cwd:c.cwd};
+  if(!await agyAccountSettings(options.env))return {state:'agy-settings'};
+  const version=await run(c.binaries.agy,['--version'],options);
+  if(version.missing)return {state:'not-installed'};
+  if(version.code!==0||!agyVersion(version.stdout))return {state:'agy-version'};
+  const result=await run(c.binaries.agy,['--output-format=json','models'],options);
+  if(/authentication required|not signed in|not logged in|sign[- ]in required|accounts\.google\.com\/o\/oauth2\/auth/i.test((result.stdout??'')+(result.stderr??'')))return {state:'signed-out'};
+  if(result.code!==0)return {state:'unknown'};
+  for(const line of (result.stdout??'').split('\n')){
+   if(/^\s*gemini-[a-z0-9._-]+(?:\t+| {2,})\S/i.test(line))return {state:'connected',method:'google-account'};
+   try{if(JSON.parse(line)?.command?.data?.models?.some(m=>typeof m?.id==='string'&&m.id.startsWith('gemini-')))return {state:'connected',method:'google-account'};}catch{}
+  }
+  return {state:'unknown'};
+ }
  async function status(agent){
-  checkAgent(agent);let c;try{c=await config(configPath,agent);}catch(e){return {state:e.code==='AI_NOT_CONFIGURED'?'not-configured':'configuration-error',loginPending:false,loginPhase:null};}if(c.cliConnectionRequired&&!(await accountProfiles(configPath).list())[agent]?.confirmed)return {state:'connection-required',loginPending:false,loginPhase:null};const result=accountStatus(agent,await run(c.binaries[agent],statusArgs(agent),{env:c.env,cwd:c.cwd}));
+  checkAgent(agent);let c;try{c=await config(configPath,agent);}catch(e){return {state:e.code==='AI_NOT_CONFIGURED'?'not-configured':'configuration-error',loginPending:false,loginPhase:null};}if(agent==='agy')return {...await agyStatus(c),loginPending:false,loginPhase:null};if(c.cliConnectionRequired&&!(await accountProfiles(configPath).list())[agent]?.confirmed)return {state:'connection-required',loginPending:false,loginPhase:null};const result=accountStatus(agent,await run(c.binaries[agent],statusArgs(agent),{env:c.env,cwd:c.cwd}));
   const lock=join(c.directory,agent+'.login');let phase=null;
   try{phase=JSON.parse(await readFile(join(lock,'state.json'),'utf8')).phase;}catch{try{await access(lock);phase='opening';}catch{}}
   return {...result,loginPending:phase==='opening'||phase==='running',loginPhase:phase};
  }
  async function start(agent){
-  checkAgent(agent);if(starting.has(agent))return status(agent);starting.add(agent);
+  checkAgent(agent);if(agent==='agy')return status(agent);if(starting.has(agent))return status(agent);starting.add(agent);
   try{const before=await status(agent);if(before.state!=='signed-out'||before.loginPending)return before;
   const c=await config(configPath,agent),lock=join(c.directory,agent+'.login');await mkdir(c.directory,{recursive:true,mode:0o700});
   // Only a known finished attempt can be replaced. An uncertain launch stays locked.
@@ -62,7 +78,7 @@ export function createAccounts(configPath,{run=runStatus,open=openTerminal}={}){
  return {status,start};
 }
 async function loginInTerminal(configPath,agent){
- if(!agents.includes(agent))throw Error('Unknown agent');const c=await config(configPath,agent),lock=join(c.directory,agent+'.login');
+ if(!['claude','codex'].includes(agent))throw Error('Unknown agent');const c=await config(configPath,agent),lock=join(c.directory,agent+'.login');
  if(c.cliConnectionRequired&&!(await accountProfiles(configPath).list())[agent]?.confirmed)throw Error('CLI connection confirmation required');
  // Opening the same .command twice must not start two login flows.
  const handle=await openFile(join(lock,'started'),'wx',0o600);await handle.close();

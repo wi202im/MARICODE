@@ -27,7 +27,7 @@ node apps/mac-launcher/build.mjs /existing/node-root /new/output /verified/hapi-
 '/new/output/Maricode.app/Contents/MacOS/Merry' --data-directory /absolute/path/to/isolated-data
 ```
 
-HAPI 입력 폴더는 `package-hapi.mjs`의 고정 SHA-256에 맞는 `hapi`, `LICENSE`, `source.tar.gz`를 포함해야 한다. 현재 고정 버전은0.33.3 arm64다. 앱에는 Node 전체 LICENSE·HAPI 고지·제품 소스가 포함된다. HAPI 고정 소스는 ad-hoc 빌드에는 앱 안에, Developer ID 공증본에는 같은 릴리스의 별도 첨부에 보관한다. 원래 AI 계정·실행 자료는 포함하지 않는다.
+HAPI 입력 폴더는 `package-hapi.mjs`의 고정 SHA-256에 맞는 `hapi`, `LICENSE`, `source.tar.gz`를 포함해야 한다. 현재 고정 버전은 0.37.2 arm64다. 앱에는 Node 전체 LICENSE·HAPI 고지·제품 소스가 포함된다. HAPI 고정 소스는 ad-hoc 빌드에는 앱 안에, Developer ID 공증본에는 같은 릴리스의 별도 첨부에 보관한다. 원래 AI 계정·실행 자료는 포함하지 않는다.
 
 release bundle ID는 `dev.maricode.desktop`, 데이터는 `~/Library/Application Support/MARICODE`다. 개발 빌드는 `dev.merry.launcher.preview`/`Merry Development`를 사용한다. 자동 이관하지 않으며 포트가 같아 동시에 시작할 수 없다. `--data-directory`는 격리 시험용이다.
 

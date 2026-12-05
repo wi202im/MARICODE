@@ -12,6 +12,15 @@
 
 
 
+## Gemini (Antigravity) 엔진 추가 — 2026-12-05 (미배포)
+
+- 새 대화에서 Gemini (Antigravity)를 선택하고 서버 Mac의 설치된 agy를 지정한다. 터미널에서 공식 Google 로그인을 완료하면 Maricode가 모델 목록을 조회한다. 확인된 Gemini 모델로 생성하고, 세션 모델 목록에서도 Gemini만 표시한다. 토큰을 읽거나 복사하지 않는다.
+- 번들 HAPI를 공식 v0.37.2 Apple Silicon 바이너리와 일치하는 소스 커밋으로 고정했다. GitHub 릴리스 아카이브 SHA-256과 내부 바이너리·소스·라이선스를 검증했으며 내장 Bun 1.4.4+38afee6c8을 확인했다. DMG 발행 전 새 버전의 의존성 고지와 배포 자료를 재검토할 필요가 있다.
+- agy는 검토 모드로 실행한다. 실행 래퍼가 ACP와 조회 명령만 허용하고 API 키·별도 인증 설정으로 자동 전환하지 않는다. ACP 연결에서 재개를 시도한 뒤 새 대화를 만드는 요청을 거절하고, 다른 세션 ID가 돌아오면 실패로 처리한다. 승인 ID에 포함된 인코딩된 #을 기존 인증·요청 비교 경로에서 처리한다.
+- **된다 — 자동:** 전용 래퍼, ACP 재개 차단, 모델/메시지 표시와 기존 전체 테스트 494개 통과(`.runtime/agy-tests.log`). Swift 빌드 및 번들의 HAPI 0.37.2와 ACP 모듈 확인(`.runtime/agy-build-final.log`).
+- **된다 — 격리 통합:** 실제 v0.33.3 Hub에서 만든 합성 Claude·Codex 세션을 v0.37.2 Hub가 보존했다. 실제 v0.37.2 Hub·Runner와 합성 agy로 Maricode API의 생성·응답·건별 승인·ACP 취소 이후 후속 턴·정상 종료 및 재시작 후 동일 ACP ID 재개를 확인했다(`.runtime/agy-integration.log`). 취소 뒤 대기 표시 갱신에는 Hub의 대기 유예가 있어 즉시 갱신으로 검증하지 않았다.
+- **확인 안 함:** 공식 agy 실계정·실제 Google 구독 요청, 설치 앱 화면, Claude·Codex 실제 호출. 기존 운영 앱·자료에 손대지 않았다. DMG와 릴리스는 1.3.12 그대로다.
+
 ## Gemini 구독을 Antigravity CLI로 연결하는 경로 조사 — 2026-12-05
 
 - 사용자 요청으로 Google 공식 [Antigravity ACP 문서](https://antigravity.google/docs/cli/acp/), [요금제](https://antigravity.google/pricing/), [약관](https://antigravity.google/terms/) 및 HAPI 소스를 대조했다. 개인 Google AI Pro/Ultra 구독 계정으로 공식 agy에 로그인하면 ACP가 기존 자격 증명을 재사용한다. Google은 공식 런타임을 지원 인터페이스로 호출하는 외부 UI를 허용한다. Maricode는 OAuth 토큰을 취급하지 않고 기존 계정·설정을 실행 Mac의 CLI에서 사용한다는 방향이 맞다.

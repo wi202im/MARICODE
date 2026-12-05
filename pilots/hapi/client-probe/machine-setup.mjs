@@ -5,7 +5,8 @@ import {readFile,writeFile,mkdir,rm,stat,access,symlink,realpath} from 'node:fs/
 import {constants} from 'node:fs';
 import {isAbsolute,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-const agents=['claude','codex'];
+import {engines as agents} from './engines.mjs';
+import {agyLaunchScript} from './agy.mjs';
 const absolute=p=>typeof p==='string'&&isAbsolute(p)&&!/[\u0000-\u001f]/.test(p);
 function requirePath(p){if(!absolute(p))throw Error('Invalid absolute path');}
 async function environmentAt(path){
@@ -37,7 +38,7 @@ export async function initializeMachine({directory,environment,cwd}){
 }
 export async function machineOptions(directory){
  requirePath(directory);
- const accountCandidates=JSON.parse(await readFile(join(directory,'candidates.json'),'utf8'));
+ const accountCandidates={agy:[],...JSON.parse(await readFile(join(directory,'candidates.json'),'utf8'))};
  if(!accountCandidates||agents.some(a=>!Array.isArray(accountCandidates[a])||accountCandidates[a].some(p=>!absolute(p))))throw Error('Invalid candidate paths');
  return {accountConfig:join(directory,'accounts.json'),accountCandidates};
 }
@@ -61,13 +62,14 @@ export async function prepareRunner(configPath,directory,{cwd}={}){
   requirePath(workingDirectory);if(!(await stat(workingDirectory)).isDirectory())throw Error('Invalid working directory');
   const env=await environmentAt(config.environment),binaries={},connections=config.cliConnectionRequired?await accountProfiles(configPath).list():null;
   for(const agent of agents){
-   const path=config.binaries[agent];if(path===undefined||connections&&!connections[agent]?.confirmed)continue;
+   const path=config.binaries[agent];if(path===undefined||connections&&agent!=='agy'&&!connections[agent]?.confirmed)continue;
    requirePath(path);if(!(await stat(path)).isFile())throw Error('Executable unavailable');await access(path,constants.X_OK);
    binaries[agent]=await realpath(path);
   }
   await mkdir(directory,{mode:0o700});created=true;const bin=join(directory,'bin');await mkdir(bin,{mode:0o700});
   for(const agent of agents){
-   if(binaries[agent])await symlink(binaries[agent],join(bin,agent));
+   if(agent==='agy'&&binaries.agy)await writeFile(join(bin,'agy'),agyLaunchScript(binaries.agy),{mode:0o700,flag:'wx'});
+   else if(binaries[agent])await symlink(binaries[agent],join(bin,agent));
    else await writeFile(join(bin,agent),'#!/bin/sh\necho "AI path is not registered for this runtime" >&2\nexit 126\n',{mode:0o700,flag:'wx'});
   }
   const environment=join(directory,'environment.private.json');

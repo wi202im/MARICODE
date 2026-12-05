@@ -1,3 +1,4 @@
+import {engines,geminiModels} from './engines.mjs';
 // HAPI v0.33.3 shared/src/models.ts fallback presets, not a live account catalog.
 const claudeModels=['opus','fable','sonnet','haiku'];
 const claudeEfforts=['low','medium','high','xhigh','max'];
@@ -6,16 +7,16 @@ const permissionOptions={
  codex:[['default','기본 승인','Codex의 기본 승인·샌드박스 정책을 따릅니다.'],['read-only','읽기 전용','Codex의 읽기 전용 샌드박스를 사용합니다.'],['autoReview','자동 검토','Codex가 요청을 스스로 검토합니다. 지원하지 않는 버전에서는 적용되지 않습니다.'],['yolo','전체 접근 · 승인 생략','이 세션의 도구 승인과 Codex 샌드박스 제한을 해제합니다. 파일 변경과 명령 실행도 개별 확인 없이 진행할 수 있습니다.']]
 };
 const option=value=>({value,label:value??'자동 · 엔진 기본값'});
-export function permissionLabel(flavor,value){return permissionOptions[flavor]?.find(([v])=>v===value)?.[1]??value;}
+export function permissionLabel(flavor,value){if(flavor==='agy'&&value==='request-review')return '검토 요청';return permissionOptions[flavor]?.find(([v])=>v===value)?.[1]??value;}
 export function compactSettings(flavor,effort,mode){
  const known=permissionOptions[flavor]?.some(([value])=>value===mode);
  return {effort:({low:'낮음',medium:'보통',high:'높음',xhigh:'매우 높음',max:'최대'})[effort]??effort??'자동',
-  access:known?({default:'기본 승인',acceptEdits:'편집 허용',auto:'자동 판단',bypassPermissions:'승인 생략',plan:'계획 모드','read-only':'읽기 전용',autoReview:'자동 검토',yolo:'전체 허용'})[mode]:'미확인',
+  access:flavor==='agy'&&mode==='request-review'?'검토 요청':known?({default:'기본 승인',acceptEdits:'편집 허용',auto:'자동 판단',bypassPermissions:'승인 생략',plan:'계획 모드','read-only':'읽기 전용',autoReview:'자동 검토',yolo:'전체 허용'})[mode]:'미확인',
   elevated:!!known&&['bypassPermissions','yolo'].includes(mode)};
 }
 export function settingsView(session,catalog){
  const flavor=session?.metadata?.flavor,current={model:session?.model??null,effort:(flavor==='codex'?session?.modelReasoningEffort:session?.effort)??null,permissionMode:session?.permissionMode??null};
- const editable=['codex','claude'].includes(flavor)&&session?.active===true&&!session.thinking&&session.agentState?.controlledByUser===false&&!Object.keys(session.agentState?.requests??{}).length;
+ const editable=engines.includes(flavor)&&session?.active===true&&!session.thinking&&session.agentState?.controlledByUser===false&&!Object.keys(session.agentState?.requests??{}).length;
  let models=[],efforts=[];
  const listed=flavor==='claude'&&catalog?.success&&Array.isArray(catalog.availableModels)?catalog.availableModels.filter(m=>typeof m?.value==='string'&&m.value&&m.value!=='default'):null;
  // 'default' duplicates the null (engine default) choice, so it is not offered twice.
@@ -24,6 +25,7 @@ export function settingsView(session,catalog){
   const chosen=listed.find(m=>m.value===current.model);
   efforts=current.model&&!chosen?[]:Array.isArray(chosen?.effortLevels)?(chosen.effortLevels.length?[null,...chosen.effortLevels.filter(v=>typeof v==='string')].map(option):[]):[null,...claudeEfforts].map(option);
  }else if(flavor==='claude'){models=[null,...(current.model&&!claudeModels.includes(current.model)?[current.model]:[]),...claudeModels].map(option);efforts=[null,...claudeEfforts].map(option);}
+ if(flavor==='agy')models=geminiModels(catalog).map(m=>({value:m.modelId,label:m.name??m.modelId}));
  const extras=[];
  if(flavor==='codex'&&catalog?.success&&Array.isArray(catalog.models)){
   const valid=catalog.models.filter(m=>typeof m.id==='string'&&m.id.length>0);
@@ -58,7 +60,7 @@ export function settingChange(session,catalog,input){
 
 // The choices are not applied settings. Keep their menu readable when an engine has stopped.
 export function settingsControls(session,{loaded=false,connected=false,busy=false,loading=false,pending=false,actionPending=false,permissionPending=false,editable=true}={}){
- const supported=['claude','codex'].includes(session?.metadata?.flavor);
+ const supported=engines.includes(session?.metadata?.flavor);
  const locked=busy||loading||pending||actionPending||permissionPending||session?.resumeUnconfirmed;
  const browse=!!session&&supported&&loaded&&!locked;
  let reason='';
