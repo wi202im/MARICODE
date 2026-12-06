@@ -12,6 +12,11 @@
 
 
 
+## 답변 UI 렌더링(A2UI·Intelligent UI·MCP Apps) 검토 — 2026-12-06 (보류)
+
+- 사용자 문의로 조사(코드 변경 없음). 번들 HAPI 0.37.2와 3사 공식 코딩 CLI(`agy acp`, `codex app-server`, Claude Code) 경로에는 A2UI·Intelligent UI·MCP Apps(`ui://`) 위젯 전달 채널이 아직 없다.
+- 사용자 결정: 자체 규격 도입이나 별도 미리보기 확장은 보류하고, 추후 공식 CLI·HAPI 지원이 들어오면 다시 검토한다.
+
 ## 1.4.3 공증 공개 완료 — 2026-12-06
 
 - 사용자 DMG 배포 요청으로 공개했다. 포함 내용은 아래 ‘미배포’ 항목인 Gemini·Claude 작업 중 끼어들기(`지금 반영`)와 Gemini `중지하고 바로 보내기`다. 빌드·태그 `4885d7faac8fcf9940d6d40e894b578580e6f511`, [GitHub 릴리스 v1.4.3](https://github.com/wi202im/MARICODE/releases/tag/v1.4.3)가 latest다.
