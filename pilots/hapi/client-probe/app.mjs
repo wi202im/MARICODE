@@ -1,4 +1,4 @@
-import {engines,engineName} from './engines.mjs';
+import {engines,engineName,canSteerSession,canInterruptSession} from './engines.mjs';
 import {setupVoiceInput} from './voice-input.mjs';
 import {setupPanelLayout} from './panel-layout.mjs';
 import {cliProfileControls} from './cli-profile-ui.mjs';
@@ -165,7 +165,7 @@ function render(){
   renderWorkflow();
   const scroller=$('conversation-history')??$('messages'),nearBottom=scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<90;
   const canFork=workspaceLayout&&session?.metadata?.capabilities?.conversationHistory?.forkAtMessage===true&&session.active&&!session.thinking&&!busy&&!actions?.pending;
-  renderConversation($('messages'),messages,{engine:engineName(session?.metadata?.flavor),session,onFork:canFork?forkAt:null,onDiff:fileTabs?change=>{fileTabs.openDiff(change);if(compactSidebar.matches)workspacePanel('chat');}:null,onGitReview:workspaceLayout?()=>{revealInPanel('git-review');gitReview?.load?.(true);}:null,queued:{ids:queuedIds,busy:queueBusy,steer:session?.metadata?.flavor==='codex',onCancel:cancelQueued,onSteer:steerQueued,onInterrupt:session?.metadata?.flavor==='claude'?()=>stopTurn('중지를 요청했습니다. 대기 중인 메시지가 바로 이어서 전달됩니다. 이미 바뀐 파일은 되돌리지 않습니다.'):null,stopping}});finder?.refresh();
+  renderConversation($('messages'),messages,{engine:engineName(session?.metadata?.flavor),session,onFork:canFork?forkAt:null,onDiff:fileTabs?change=>{fileTabs.openDiff(change);if(compactSidebar.matches)workspacePanel('chat');}:null,onGitReview:workspaceLayout?()=>{revealInPanel('git-review');gitReview?.load?.(true);}:null,queued:{ids:queuedIds,busy:queueBusy,steer:canSteerSession(session),onCancel:cancelQueued,onSteer:steerQueued,onInterrupt:canInterruptSession(session)?()=>stopTurn('중지를 요청했습니다. 대기 중인 메시지가 바로 이어서 전달됩니다. 이미 바뀐 파일은 되돌리지 않습니다.'):null,stopping}});finder?.refresh();
   usagePanel?.render(session,$('info-tab')?.getAttribute('aria-expanded')==='true'&&!$('session-info').hidden);
   if(workspaceLayout){const usage=contextUsage(messages),k=v=>v>=1000?Math.round(v/1000)+'K':String(v),el=$('context-usage');
    el.hidden=!usage;el.textContent=usage?`컨텍스트 ${k(usage.used)}${usage.window?` / ${k(usage.window)} · ${Math.round(usage.used/usage.window*100)}%`:''}`:'';
@@ -1490,13 +1490,13 @@ async function queueAction(id,kind){
  if(queueBusy.has(id))return;queueBusy.add(id);render();const owner=sessionId;
  try{const r=await api(base()+'/messages/'+encodeURIComponent(id)+(kind==='steer'?'/steer':''),{method:kind==='steer'?'POST':'DELETE',...(kind==='steer'?{body:{}}:{})});
   if(owner!==sessionId)return;
-  notice(r?.status==='cancelled'?'대기 중인 메시지를 취소했습니다.':r?.status==='steered'?'진행 중인 작업에 메시지를 반영했습니다.':r?.status==='invoked'?'이미 AI에 전달된 메시지라 취소하지 않았습니다.':`처리하지 못했습니다. ${r?.error??''} 상태를 확인해 주세요.`);
+  notice(r?.status==='cancelled'?'대기 중인 메시지를 취소했습니다.':r?.status==='steered'?'진행 중인 작업에 메시지를 반영했습니다.':r?.status==='invoked'?(kind==='steer'?'이미 AI에 전달된 메시지입니다.':'이미 AI에 전달된 메시지라 취소하지 않았습니다.'):`처리하지 못했습니다. ${r?.error??''} 상태를 확인해 주세요.`);
  }catch(e){if(owner===sessionId)notice(e.message+' 자동으로 다시 시도하지 않습니다.');}
  finally{queueBusy.delete(id);await refresh().catch(()=>{});render();}
 }
 const cancelQueued=id=>queueAction(id,'cancel'),steerQueued=id=>queueAction(id,'steer');
-// HAPI's Claude launcher keeps queued messages across an abort and sends the next one right away;
-// Codex clears its queue on abort, so only Claude offers stop-and-send.
+// HAPI's Claude and ACP Antigravity launchers keep queued messages across an abort and send the next one right away;
+// Codex clears its queue on abort, so stop-and-send is only offered where queued messages survive.
 async function stopTurn(done='중지를 요청했습니다. 이미 바뀐 파일은 되돌리지 않습니다.'){
  if(stopping||!session?.thinking)return;stopping=true;render();const owner=sessionId;
  try{await api(base()+'/abort',{method:'POST',body:{}});if(owner===sessionId)notice(done);}

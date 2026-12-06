@@ -69,3 +69,33 @@ test('Gemini settings group effort variants into one model and offer agy effort 
  assert.equal(compactSettings('agy',null,'acceptEdits').access,'편집 허용');
  assert.equal(permissionLabel('agy','plan'),'계획 모드');
 });
+
+test('mid-turn steer and stop-and-send follow HAPI 0.37.2 session gates across Gemini, Claude and Codex',async()=>{
+ const {canSteerSession,canInterruptSession}=await import('./engines.mjs');
+ const {readFile}=await import('node:fs/promises');
+ const base=(flavor,extra={})=>({active:true,thinking:true,metadata:{flavor,...(flavor==='agy'?{agyProtocol:'acp'}:{}),...extra.metadata},agentState:{controlledByUser:false,steeringActive:true,requests:{},...extra.agentState}});
+ // Gemini ACP supports both mid-turn steer and stop-and-send while a steerable turn is active.
+ assert.equal(canSteerSession(base('agy')),true);
+ assert.equal(canInterruptSession(base('agy')),true);
+ // Without the ACP marker or steeringActive, or while waiting on approval/question, steer is gated off.
+ assert.equal(canSteerSession(base('agy',{metadata:{agyProtocol:undefined}})),false);
+ assert.equal(canInterruptSession(base('agy',{metadata:{agyProtocol:undefined}})),false);
+ assert.equal(canSteerSession(base('agy',{agentState:{steeringActive:false}})),false);
+ assert.equal(canSteerSession(base('agy',{agentState:{requests:{q1:{tool:'AskUserQuestion'}}}})),false);
+ assert.equal(canSteerSession({...base('agy'),thinking:false}),false);
+ assert.equal(canSteerSession({...base('agy'),active:false}),false);
+ // Claude supports both native steer (when remote) and stop-and-send.
+ assert.equal(canSteerSession(base('claude')),true);
+ assert.equal(canInterruptSession(base('claude')),true);
+ assert.equal(canSteerSession(base('claude',{agentState:{controlledByUser:true}})),false);
+ // Codex supports steer (even with concurrentClients), but clears its queue on abort so never offers stop-and-send.
+ assert.equal(canSteerSession(base('codex')),true);
+ assert.equal(canSteerSession(base('codex',{metadata:{capabilities:{concurrentClients:true}},agentState:{controlledByUser:true}})),true);
+ assert.equal(canInterruptSession(base('codex')),false);
+ assert.equal(canSteerSession(base('unknown')),false);
+ assert.equal(canInterruptSession(base('unknown')),false);
+ // Chat renderer re-renders when steer availability changes and does not hardcode Codex in the tooltip.
+ const renderSource=await readFile(new URL('./chat-render.mjs',import.meta.url),'utf8');
+ assert.match(renderSource,/!!queued\?\.steer/);
+ assert.doesNotMatch(renderSource,/바로 전달합니다\(Codex\)/);
+});

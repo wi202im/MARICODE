@@ -3,8 +3,8 @@ import http from 'node:http';
 import {readFile,readdir,stat,mkdir,writeFile} from 'node:fs/promises';
 import {join,relative,resolve} from 'node:path';
 
-export const ids={claude:'11111111-1111-4111-8111-111111111111',codex:'22222222-2222-4222-8222-222222222222',busy:'33333333-3333-4333-8333-333333333333',question:'44444444-4444-4444-8444-444444444444',replayed:'55555555-5555-4555-8555-555555555555'};
-export const sessionList=[{id:ids.claude,label:'파일 뷰어 탭 만들기'},{id:ids.codex,label:'결제 API 리팩터링'},{id:ids.busy,label:'릴리스 노트 정리'},{id:ids.question,label:'배포 방식 정하기'},{id:ids.replayed,label:'오래된 Codex 작업 재개'}];
+export const ids={claude:'11111111-1111-4111-8111-111111111111',codex:'22222222-2222-4222-8222-222222222222',busy:'33333333-3333-4333-8333-333333333333',question:'44444444-4444-4444-8444-444444444444',replayed:'55555555-5555-4555-8555-555555555555',agyBusy:'66666666-6666-4666-8666-666666666666'};
+export const sessionList=[{id:ids.claude,label:'파일 뷰어 탭 만들기'},{id:ids.codex,label:'결제 API 리팩터링'},{id:ids.busy,label:'릴리스 노트 정리'},{id:ids.question,label:'배포 방식 정하기'},{id:ids.replayed,label:'오래된 Codex 작업 재개'},{id:ids.agyBusy,label:'Gemini 설정 구조 점검'}];
 
 export async function createProject(root){
  const files={'src/app.mjs':"import {open} from './file-viewer.mjs';\nexport function start(){\n  open('README.md');\n}\n",'src/file-viewer.mjs':"// Center file tabs\nconst maxTabs=12;\nexport function open(path){ return path; }\n",
@@ -36,18 +36,23 @@ const codexMessages=()=>[msg(1,'user',{type:'text',text:'결제 API의 오류 �
  msg(2,'agent',{type:'codex',data:{type:'reasoning',message:'**오류 경로 정리** 응답 코드별로 나눈다.'}},5),
  msg(3,'agent',{type:'codex',data:{type:'message',message:'오류 처리를 한 곳으로 모았습니다.'}},30),msg(4,'agent',{type:'event',data:{type:'ready'}},31)];
 
+const agyBusyMessages=()=>[
+ msg(1,'user',{type:'text',text:'설정 모듈 구조를 정리해줘'},0),
+ msg(2,'agent',{type:'output',data:{type:'agy_message',content:'모듈 의존성을 확인하고 있습니다.'}},10),
+ msg(3,'user',{type:'text',text:'변경 범위는 최소한으로 유지해줘'},25,{localId:'queued-agy-1'})];
+
 export async function startFakeHub({project,port=0}){
- const hits=[],sent=new Map(),posted=[];let queued=new Set(['queued-1']);
+ const hits=[],sent=new Map(),posted=[];const queued=new Map([[ids.busy,new Set(['queued-1'])],[ids.agyBusy,new Set(['queued-agy-1'])]]);
  const text=async req=>{let b='';for await(const c of req)b+=c;return b;};
  let question={q1:{tool:'AskUserQuestion',arguments:{questions:[{question:'어디에 배포할까요?',header:'배포',multiSelect:false,options:[{label:'스테이징',description:'먼저 확인'},{label:'운영'}]}]},createdAt:Date.now()}};
  // HAPI 0.37.2 resume re-registers old Codex async questions; one fresh question was asked in this run.
  const asyncQuestion=(item,title,createdAt)=>[`codex-async-question:${JSON.stringify(['ux-thread',JSON.stringify(['request_user_input_async',item,0])])}`,{tool:'request_user_input',toolCallId:'x',createdAt,arguments:{isBlocking:false,questions:[{id:JSON.stringify(['request_user_input_async',item,0]),question:title,isOther:true,options:[{label:'예',description:''},{label:'아니요',description:''}]}]}}];
  const replayed=Object.fromEntries([asyncQuestion('old-1','지난주 배포를 진행할까요?',Date.now()-9*86400000),asyncQuestion('old-2','로그 형식을 바꿀까요?',Date.now()-6*86400000),asyncQuestion('old-3','테스트를 더 추가할까요?',Date.now()-2*86400000),asyncQuestion('new-1','지금 브랜치를 정리할까요?',Date.now()-60000)]);
- const flavor=id=>[ids.codex,ids.replayed].includes(id)?'codex':'claude';
+ const flavor=id=>id===ids.agyBusy?'agy':[ids.codex,ids.replayed].includes(id)?'codex':'claude';
  // globalThis.uxCodexEnded: the Codex session is ended until resumed (model list scenario).
- const session=id=>({id,active:!(id===ids.codex&&globalThis.uxCodexEnded),activeAt:Date.now(),updatedAt:Date.now(),thinking:id===ids.busy&&globalThis.uxBusyThinking!==false,metadata:{path:project,flavor:flavor(id),machineId:'ux-mac',host:'ux-mac',name:sessionList.find(s=>s.id===id)?.label},
-  agentState:{requests:id===ids.question?question:id===ids.replayed?replayed:{},controlledByUser:false},permissionMode:'default',modelMode:'default'});
- const messages=id=>id===ids.claude?claudeMessages(project):id===ids.busy?busyMessages(project):codexMessages();
+ const session=id=>({id,active:!(id===ids.codex&&globalThis.uxCodexEnded),activeAt:Date.now(),updatedAt:Date.now(),thinking:id===ids.agyBusy||id===ids.busy&&globalThis.uxBusyThinking!==false,metadata:{path:project,flavor:flavor(id),...(id===ids.agyBusy?{agyProtocol:'acp'}:{}),machineId:'ux-mac',host:'ux-mac',name:sessionList.find(s=>s.id===id)?.label},
+  agentState:{requests:id===ids.question?question:id===ids.replayed?replayed:{},controlledByUser:false,...(id===ids.agyBusy?{steeringActive:true}:{})},permissionMode:id===ids.agyBusy?'request-review':'default',modelMode:'default'});
+ const messages=id=>id===ids.claude?claudeMessages(project):id===ids.busy?busyMessages(project):id===ids.agyBusy?agyBusyMessages():codexMessages();
  const inside=p=>{const full=resolve(project,p||'.');if(relative(project,full).startsWith('..'))throw Error('outside');return full;};
  const server=http.createServer(async(req,res)=>{
   const u=new URL(req.url,'http://x');res.setHeader('Content-Type','application/json');if(req.method!=='GET')hits.push(req.method+' '+u.pathname);
@@ -62,8 +67,9 @@ export async function startFakeHub({project,port=0}){
    // Messages with attachments are echoed back so the sent bubble (thumbnail) can be checked.
    if(rest==='/messages'&&req.method==='POST'){const body=JSON.parse(await text(req));if(body.attachments){const list=sent.get(id)??[];list.push(msg(100+list.length,'user',{type:'text',text:body.text,attachments:body.attachments},900,{localId:body.localId}));sent.set(id,list);posted.push(body);}return send({ok:true});}
    if(rest==='/upload'&&req.method==='POST'){const body=JSON.parse(await text(req));return send({success:true,path:'/ux-uploads/'+body.filename});}
-   if(rest==='/messages/queued-state')return send({queuedLocalIds:[...queued],indeterminateLocalIds:[],invokedLocalMessages:[]});
-   if(req.method==='DELETE'&&rest.startsWith('/messages/')){queued=new Set();return send({status:'cancelled',localId:'queued-1'});}
+   if(rest==='/messages/queued-state')return send({queuedLocalIds:[...(queued.get(id)??[])],indeterminateLocalIds:[],invokedLocalMessages:[]});
+   if(req.method==='POST'&&/^\/messages\/[^/]+\/steer$/.test(rest)){const list=[...(queued.get(id)??[])];queued.set(id,new Set());return send({status:'steered',localId:list[0]??null});}
+   if(req.method==='DELETE'&&rest.startsWith('/messages/')){const list=[...(queued.get(id)??[])];queued.set(id,new Set());return send({status:'cancelled',localId:list[0]??null});}
    if(rest==='/abort')return send({ok:true});
    if(rest==='/resume'&&req.method==='POST'){if(id===ids.codex)globalThis.uxCodexEnded=false;return send({ok:true});}
    // Like HAPI: Codex reports models only from a running session.

@@ -69,6 +69,14 @@ export const scenarios=[
   ['대화 탭으로 돌아가기',ui=>ui.click('.center-tab-main')],['답변의 폴더 경로 누르기',ui=>ui.click('a[data-path="docs/"]')],['파일 트리에서 폴더가 펼쳐짐',ui=>ui.expectVisible('vscode-tree-item[data-name="viewer.md"]')]]},
  {name:'작업 중에 끼어들기',goal:'작업 중인 Claude를 멈추고 대기 메시지를 바로 보낸다',session:ids.busy,steps:[
   ['중지하고 바로 보내기',ui=>ui.click('중지하고 바로 보내기')]]},
+ {name:'Gemini 작업 중에 끼어들기',goal:'작업 중인 Gemini (Antigravity)에 대기 메시지를 지금 반영으로 끼워 넣고, 중지하고 바로 보내기도 함께 제공한다',session:ids.agyBusy,steps:[
+  ['지금 반영과 중지하고 바로 보내기가 함께 보임',async ui=>{await ui.expectVisible('.queue-bar');
+   const labels=JSON.parse(await ui.evaluate("JSON.stringify([...document.querySelectorAll('.queue-bar button')].map(b=>b.textContent))"));
+   if(!labels.includes('지금 반영')||!labels.includes('중지하고 바로 보내기'))throw Error('버튼 누락: '+JSON.stringify(labels));return {changes:1};}],
+  ['지금 반영 누르기',ui=>ui.click('지금 반영')],
+  ['대기 표시가 사라지고 반영 안내가 뜸',async ui=>{await ui.wait(800);
+   const r=JSON.parse(await ui.evaluate("JSON.stringify([document.querySelectorAll('.queue-bar').length,document.getElementById('notice')?.textContent??''])"));
+   if(r[0]!==0||!r[1].includes('진행 중인 작업에 메시지를 반영했습니다'))throw Error('반영 결과: '+JSON.stringify(r));return {changes:1};}]]},
  {name:'작업 중인 AI 다루기',goal:'작업 중인 대화에서 대기 메시지를 취소하고 작업을 중지한다',session:ids.busy,steps:[
   ['대기 메시지 취소',ui=>ui.click('.queue-bar button')],['중지 버튼',ui=>ui.click('#stop')]]},
  {name:'QR 링크로 설치하고 로그인',goal:'휴대폰으로 QR을 찍어 설치 안내를 보고, 코드가 채워진 로그인 화면으로 간다',steps:[

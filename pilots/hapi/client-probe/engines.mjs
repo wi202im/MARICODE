@@ -22,3 +22,23 @@ export function geminiChoices(catalog){
  }
  return [...choices.values()];
 }
+
+// Matches HAPI 0.37.2's hasActiveSteeringTurn + remote/approval guards:
+// Codex, Claude and ACP Antigravity report agentState.steeringActive while a turn accepts mid-turn steer.
+export function canSteerSession(session){
+ if(!session?.active||!session.thinking||session.agentState?.steeringActive!==true)return false;
+ if(session.agentState?.controlledByUser===true&&!session.metadata?.capabilities?.concurrentClients)return false;
+ if(Object.keys(session.agentState?.requests??{}).length>0)return false;
+ const flavor=session.metadata?.flavor;
+ if(flavor==='codex'||flavor==='claude')return true;
+ if(flavor==='agy')return session.metadata?.agyProtocol==='acp';
+ return false;
+}
+
+// HAPI's Claude and ACP Antigravity launchers keep queued messages across /abort and run the next one right away;
+// Codex clears its queue on abort, so stop-and-send is only offered where the queued message survives.
+export function canInterruptSession(session){
+ if(!session?.active||!session.thinking)return false;
+ const flavor=session.metadata?.flavor;
+ return flavor==='claude'||flavor==='agy'&&session.metadata?.agyProtocol==='acp';
+}

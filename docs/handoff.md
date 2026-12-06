@@ -12,6 +12,15 @@
 
 
 
+## Gemini·Claude 작업 중 끼어들기(지금 반영·중지하고 바로 보내기) — 2026-12-06 (미배포)
+
+- 사용자 문의로 확인: Maricode 1.4.2 UI가 대기 메시지의 `지금 반영`을 `codex`에만, `중지하고 바로 보내기`를 `claude`에만 하드코딩해 Gemini(Antigravity)에서는 `취소`만 보였다. 번들 HAPI 0.37.2는 `agy`(`agyProtocol==='acp'`)와 `claude`·`codex` 모두 `agentState.steeringActive` 기반 네이티브 `steer`를 지원하고, `agy` ACP 런처도 `/abort` 뒤 대기열을 유지해 다음 메시지를 바로 실행한다.
+- 수정: `engines.mjs`에 HAPI 0.37.2 기준 판정(`canSteerSession`·`canInterruptSession`)을 추가해 `app.mjs`에 연결했다. `지금 반영`은 활성·생성 중·`steeringActive===true`·원격(또는 `concurrentClients`)·대기 승인/질문 없음 조건을 만족하는 Codex·Claude·Gemini ACP 세션에 표시하고, `중지하고 바로 보내기`는 abort 후 대기열이 유지되는 Claude·Gemini ACP 세션에 표시한다. `chat-render.mjs`의 렌더 서명에 `!!queued?.steer`를 포함해 턴 중 `steeringActive` 전환 시 버튼이 바로 갱신되게 했고, 툴팁의 `(Codex)` 고정 문구와 `steer` 시 `invoked` 안내 문구를 정비했다.
+- **된다 — 자동 (L1):** 실패 테스트 확인 후 구현, Node 26.12.1에서 제품 전체 502개 통과.
+- **된다 — 합성 화면 (L2, 가짜 Hub + 헤드리스 Chrome):** 새 과업 ‘Gemini 작업 중에 끼어들기’(지금 반영·중지하고 바로 보내기 동시 표시, 지금 반영 클릭 후 대기 해제 및 반영 안내) 포함 전체 UX 37개 과업 실패 0건(`.runtime/ux/2026-12-06T01-23-10/report.md`).
+- **된다 — 실제 agy (L4, 격리 프로필·빈 시험 폴더·HAPI 0.37.2·공식 agy):** 활성 ACP 턴에서 `canSteerSession=true`·`canInterruptSession=true` 확인. 생성 중 대기 메시지 등록 뒤 `POST /messages/:id/steer`가 `status:'steered'`를 반환하고 실제 Gemini가 끼워 넣은 지시대로 응답했으며 대기열이 비워졌다. 이어 두 번째 턴에서 대기 메시지를 두고 `POST /abort`를 보냈을 때 대기 메시지가 유지돼 다음 턴으로 실행·응답함을 확인했다. 시험 폴더 변경 없음, 세션 종료 및 격리 런타임 정상 종료. *(참고: 턴 시작 직후 약 15ms 구간의 핸드셰이크 도중 `/steer`를 보내면 HAPI가 큐를 유지한 채 거절한다.)*
+- **확인 안 함:** 설치 앱 WKWebView와 모바일 실기 화면, 실제 Claude·Codex에서의 `지금 반영` 실동작, 도구 실행 중이거나 승인 대기 중인 Gemini 턴에서의 끼어들기 경계, DMG 미발행.
+
 ## 1.4.2 공증 공개 완료 — 2026-12-05
 
 - 사용자 DMG 배포 요청으로 공개했다. 포함 내용은 아래 ‘미배포’ 항목들이다. Gemini 모델·추론·액세스 변경, 비정상 종료 뒤 시작 잠금(`remoteUnsafe`) 복구, Codex 비동기 질문 처리와 이전 질문 묶음, 버려진 프로젝트 Runner 복구. 빌드·태그 `143073395a361c52ae15d33fdc07d149acbae0ec`, [GitHub 릴리스 v1.4.2](https://github.com/wi202im/MARICODE/releases/tag/v1.4.2)가 latest다.
