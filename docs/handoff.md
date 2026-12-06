@@ -12,6 +12,15 @@
 
 
 
+## 1.4.3 공증 공개 완료 — 2026-12-06
+
+- 사용자 DMG 배포 요청으로 공개했다. 포함 내용은 아래 ‘미배포’ 항목인 Gemini·Claude 작업 중 끼어들기(`지금 반영`)와 Gemini `중지하고 바로 보내기`다. 빌드·태그 `4885d7faac8fcf9940d6d40e894b578580e6f511`, [GitHub 릴리스 v1.4.3](https://github.com/wi202im/MARICODE/releases/tag/v1.4.3)가 latest다.
+- **된다 — 자동:** Node 26.12.1에서 제품 검사 502개 통과(`.runtime/patch-1.4.3-tests.log`). 합성 화면 37개 과업과 격리 실엔진(`agy`) 끼어들기 검증은 아래 구현 기록 참조.
+- **된다 — 최종 DMG:** DMG 안의 앱 1.4.3, 코드 서명·공증 티켓 검증·Gatekeeper(Notarized Developer ID) 통과, `canSteerSession`·`canInterruptSession`·`chat-render` 변경 포함 확인. 번들 Node·HAPI 0.37.2로 격리 폴더 시작·인증·`/workspace` 및 `/engines.mjs` 제공·빈 `hub-id.json` 재시작 복구·정상 종료 통과.
+- **된다 — 배포:** 앱·DMG Developer ID 서명, Apple 공증 승인·티켓 부착. 제품 소스 463개 파일이 빌드 커밋과 일치한다. 초안 첨부 10개의 이름·크기·해시·대상 커밋 확인 후 공개했고, 인증 없이 latest·태그·체크섬·전체 DMG 다운로드를 검증했다(`.runtime/patch-1.4.3-public-verify.log`).
+- DMG `MARICODE-1.4.3-arm64.dmg`, 136,174,547바이트, SHA-256 `fc81cf6553f9ce732f67e224dd6bec61d0e01007f96c55a09d30c4f6402f4b45`.
+- **확인 안 함:** 설치 앱 교체 후 실제 사용, 설치 앱 WKWebView에서의 Gemini·Claude 끼어들기, 실제 Claude·Codex에서의 `지금 반영`, 모바일 실기, 다른 Mac 설치.
+
 ## Gemini·Claude 작업 중 끼어들기(지금 반영·중지하고 바로 보내기) — 2026-12-06 (미배포)
 
 - 사용자 문의로 확인: Maricode 1.4.2 UI가 대기 메시지의 `지금 반영`을 `codex`에만, `중지하고 바로 보내기`를 `claude`에만 하드코딩해 Gemini(Antigravity)에서는 `취소`만 보였다. 번들 HAPI 0.37.2는 `agy`(`agyProtocol==='acp'`)와 `claude`·`codex` 모두 `agentState.steeringActive` 기반 네이티브 `steer`를 지원하고, `agy` ACP 런처도 `/abort` 뒤 대기열을 유지해 다음 메시지를 바로 실행한다.
