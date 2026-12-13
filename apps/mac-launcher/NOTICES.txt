@@ -31,7 +31,7 @@ Distribution inventory (paths below are relative to Contents/Resources)
   MIT/Unlicense and bundled PCRE2 10.43 terms additionally appear in
   hapi/DEPENDENCY-NOTICES.txt; the upstream ripgrep stub alone is not the
   complete license. HAPI's source snapshot includes its native-tool archives.
-- Embedded Bun 1.4.5+38afee6c8: hapi/Bun-LICENSE.md preserves the exact
+- Embedded Bun 1.4.4+38afee6c8: hapi/Bun-LICENSE.md preserves the exact
   upstream runtime credits, including JavaScriptCore/WebKit and linked
   libraries. Bun itself is MIT; component terms remain separate.
   SOURCE-LINKS.txt points to these matching source archives:
