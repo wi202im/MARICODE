@@ -40,3 +40,28 @@ test('sending a pasted image keeps a small thumbnail in the sent attachment meta
  assert.equal('previewUrl' in sent[2],false);
  assert.deepEqual(composer.metadata(),sent,'retry uses the same metadata as the first send');
 });
+test('multiple picker selection keeps valid files in order, reports exclusions and uploads only on send',async t=>{
+ const prior=globalThis.document;globalThis.document={createElement:()=>new Element(),createElementNS:()=>new Element()};t.after(()=>{globalThis.document=prior;});
+ const form=new Element();form.footer=new Element();const uploads=[];let composer,message;
+ composer=createAttachmentComposer({form,prompt:{},context:()=>({id:'session-a',active:true,connected:true}),
+  upload:async(id,body)=>{uploads.push(body);return {success:true,path:'/owned/'+body.filename};},
+  changed:()=>composer.render(),notice:text=>{message=text;}});
+ const picker=form.children[1];assert.equal(picker.multiple,true);
+ const select=files=>{picker.files=files;picker.onchange();assert.equal(picker.value,'');};
+ select([new File(['a'],'a.txt'),new File([],'empty.txt'),new File(['b'],'b.txt')]);
+ assert.equal(composer.count,2);assert.match(message,/empty.txt/);assert.match(message,/빈 파일/);
+ select(['c','d','e','f'].map(name=>new File([name],name)));
+ assert.equal(composer.count,5);assert.match(message,/5개/);assert.equal(uploads.length,0);
+ const sent=await composer.prepare();assert.deepEqual(sent.map(a=>a.filename),['a.txt','b.txt','c','d','e']);
+ assert.deepEqual(await composer.prepare(),sent);assert.equal(uploads.length,5);
+ assert.equal(new Set(uploads.map(a=>a.requestId)).size,5);
+});
+test('a picker returning during reconnect keeps a local draft only for the original session',t=>{
+ const prior=globalThis.document;globalThis.document={createElement:()=>new Element(),createElementNS:()=>new Element()};t.after(()=>{globalThis.document=prior;});
+ const form=new Element();form.footer=new Element();const context={id:'a',connected:true,active:true};let composer;
+ composer=createAttachmentComposer({form,prompt:{},context:()=>context,upload:()=>assert.fail(),notice:()=>{},changed:()=>composer.render()});
+ const picker=form.children[1];picker.click=()=>{};picker.files=[new File(['a'],'a.txt')];
+ form.footer.children[0].onclick();context.connected=false;picker.onchange();assert.equal(composer.count,1);
+ context.connected=true;composer.render();form.footer.children[0].onclick();context.id='b';picker.onchange();assert.equal(composer.count,0);
+ context.id='a';assert.equal(composer.count,1);
+});

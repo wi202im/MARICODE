@@ -181,6 +181,19 @@ export const scenarios=[
  {name:'구독 사용량 한도 보기',goal:'Claude 한도 알림을 읽기 쉬운 문장으로 보고, 세션 정보에서 현재 Claude 세션의 한도만 확인한다',session:ids.claude,steps:[
   ['대화에서 한도 알림 읽기',async ui=>{await ui.expectVisible('.session-notice.usage-limit',4000);const t=await ui.evaluate("document.querySelector('.session-notice.usage-limit').textContent");if(!/^Claude 주간 한도 85% 사용 · 초기화 .+ \(약 (2시간 5\d분|3시간) 후\)$/.test(t))throw Error('한도 문구: '+t);if(await ui.evaluate("document.getElementById('messages').textContent.includes('usage limit warning|')"))throw Error('원문이 보임');return {changes:1};}],
   ['세션 정보에서 한도 확인',async ui=>{await ui.click('#info-tab');await ui.click('#session-info-tab');await ui.expectVisible('#usage-info .usage-line.high');const t=await ui.evaluate("document.getElementById('usage-info').textContent");if(!t.includes('이 대화의 마지막 Claude 한도 알림')||/Codex|Gemini/.test(t))throw Error('패널 내용: '+t.slice(0,200));return {changes:1};}]]},
+ {name:'모바일 여러 파일 첨부',goal:'합계 제한을 넘는 파일만 제외하고 남은 파일을 한 메시지로 보낸다',session:ids.codex,steps:[
+  ['여러 파일 선택',async ui=>{
+   await ui.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+   const count=await ui.evaluate(`(()=>{const input=document.querySelector('#send-form input[type=file]'),dt=new DataTransfer();
+    if(!input.multiple)return -1;
+    for(const [name,size] of [['a',4],['b',4],['c',3],['d',2]])dt.items.add(new File([new Uint8Array(size*1024*1024)],name+'.bin'));
+    input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));return document.querySelectorAll('.attachment-chip').length;})()`);
+   if(count!==3||!await ui.evaluate("document.getElementById('notice').textContent.includes('c.bin')"))throw Error('첨부 수 또는 제외 안내 오류');
+   return ui.expectVisible('.attachment-chip');}],
+  ['한 메시지로 보내기',async ui=>{await ui.click('#send');await ui.expectVisible('.bubble.user .sent-attachment',10000);
+   const files=globalThis.uxHub.posted.at(-1)?.attachments;
+   if(files?.map(a=>a.path).join(',')!=='/ux-uploads/a.bin,/ux-uploads/b.bin,/ux-uploads/d.bin')throw Error('첨부 누락 또는 순서 오류');
+   return {changes:1};}]]},
  {name:'이미지 붙여넣어 질문하기',goal:'클립보드 이미지를 붙여넣어 미리 보고, 보낸 질문에서도 썸네일로 확인한다',session:ids.codex,steps:[
   ['입력창에 이미지 붙여넣기',async ui=>{await ui.click('#prompt');await ui.evaluate("(async()=>{const c=document.createElement('canvas');c.width=1200;c.height=800;const x=c.getContext('2d');x.fillStyle='#1769aa';x.fillRect(0,0,1200,800);x.fillStyle='#ffc107';x.beginPath();x.arc(600,400,300,0,7);x.fill();const blob=await new Promise(r=>c.toBlob(r,'image/png'));const dt=new DataTransfer();dt.items.add(new File([blob],'image.png',{type:'image/png'}));document.getElementById('prompt').dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));return true;})()");await ui.expectVisible('.attachment-chip img');return {changes:1};}],
   ['질문 쓰고 보내기',async ui=>{await ui.type('이 화면에서 무엇이 문제야?');return ui.click('#send');}],

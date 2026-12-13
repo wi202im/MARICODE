@@ -6,12 +6,32 @@ export function createAttachmentComposer({form,prompt,context,upload,changed,not
  button.type='button';button.className='attach-button';button.append(icon('attach',document));button.title='파일 첨부 · 이미지/파일 붙여넣기 · 끌어놓기';button.setAttribute('aria-label','파일 첨부');
  form.prepend(list,picker);form.querySelector('.composer-footer').prepend(button);prompt.required=false;
  const entries=()=>drafts.get(context().id)??[];
- const blocked=()=>{const c=context();return !c.id||!c.connected||!c.active||c.busy||c.pending;};
- function add(files){
-  if(!files.length)return;if(blocked()){notice('연결된 세션에서 이전 요청을 확인한 뒤 첨부해 주세요.');return;}
-  try{const prior=entries();validateFiles(files,prior);const added=files.map(file=>({id:crypto.randomUUID(),file,name:file.name||'clipboard.png',type:file.type||'application/octet-stream',size:file.size,state:'local',preview:/^image\/(png|jpeg|webp|gif)$/.test(file.type)?URL.createObjectURL(file):null}));drafts.set(context().id,[...prior,...added]);notice('첨부를 준비했습니다. 보내기를 누를 때 선택한 서버로 업로드합니다.');changed();}catch(e){notice(e.message);}
+ const blocked=(pickerOwner=null)=>{const c=context();return !c.id||(!c.connected&&pickerOwner!==c.id)||!c.active||c.busy||c.pending;};
+ function add(files,owner=null){
+  if(!files.length)return;
+  if(owner&&owner!==context().id){notice('대화가 바뀌어 파일을 첨부하지 않았습니다.');return;}
+  if(blocked(owner)){notice('연결된 세션에서 이전 요청을 확인한 뒤 첨부해 주세요.');return;}
+  const next=[...entries()],excluded=[];
+  for(const file of files){
+   const name=file.name||'clipboard.png';
+   try{
+    validateFiles([file],next);
+    const entry={id:crypto.randomUUID(),file,name,type:file.type||'application/octet-stream',size:file.size,state:'local'};
+    if(/^image\/(png|jpeg|webp|gif)$/.test(file.type)){
+     try{entry.preview=URL.createObjectURL(file);}catch{} // A preview is optional.
+    }
+    next.push(entry);
+   }catch(e){excluded.push(name+' · '+e.message);}
+  }
+  const added=files.length-excluded.length;
+  if(added){drafts.set(context().id,next);changed();}
+  if(excluded.length)notice(added+'개 추가, '+excluded.length+'개 제외 · '+excluded.slice(0,3).join(' / ')+(excluded.length>3?' 외 '+(excluded.length-3)+'개':''));
+  else notice(context().connected?'첨부를 준비했습니다. 보내기를 누를 때 선택한 서버로 업로드합니다.':'첨부를 보관했습니다. 다시 연결되면 보내기를 눌러 주세요.');
  }
- button.onclick=()=>picker.click();picker.onchange=()=>{add(Array.from(picker.files));picker.value='';};
+ let pickerOwner=null;
+ button.onclick=()=>{if(blocked())return;pickerOwner=context().id;picker.click();};
+ picker.oncancel=()=>{pickerOwner=null;};
+ picker.onchange=()=>{const files=Array.from(picker.files),owner=pickerOwner;pickerOwner=null;picker.value='';add(files,owner);};
  form.addEventListener('paste',e=>{const files=selectedFiles(e.clipboardData);if(files.length){e.preventDefault();add(files);}});
  form.addEventListener('dragover',e=>{if(Array.from(e.dataTransfer?.types??[]).includes('Files')){e.preventDefault();form.classList.add('file-drop');}});
  form.addEventListener('dragleave',e=>{if(!form.contains(e.relatedTarget))form.classList.remove('file-drop');});
@@ -21,7 +41,7 @@ export function createAttachmentComposer({form,prompt,context,upload,changed,not
   button.disabled=blocked();const owner=context().id,selected=entries(),disabled=!!context().busy||!!context().pending;
   const key=JSON.stringify([owner,disabled,selected.map(e=>[e.id,e.state])]);
   if(key===renderedKey)return;renderedKey=key;list.hidden=!selected.length;list.replaceChildren();
-  if(entries().length){const hint=document.createElement('small');hint.className='attachment-draft-note';hint.textContent='첨부 초안은 현재 창에서만 유지됩니다.';list.append(hint);}
+  if(entries().length){const hint=document.createElement('small');hint.className='attachment-draft-note';hint.textContent=`첨부 ${selected.length}/5개 · ${formatSize(selected.reduce((n,e)=>n+e.size,0))} / 10 MB · 현재 창에서만 유지`;list.append(hint);}
   for(const [index,entry] of selected.entries()){
    const card=document.createElement('div');card.className='attachment-chip '+entry.state;
    if(entry.preview){const image=document.createElement('img');image.src=entry.preview;image.alt=entry.name;card.append(image);}
