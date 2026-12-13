@@ -65,3 +65,38 @@ test('a picker returning during reconnect keeps a local draft only for the origi
  context.connected=true;composer.render();form.footer.children[0].onclick();context.id='b';picker.onchange();assert.equal(composer.count,0);
  context.id='a';assert.equal(composer.count,1);
 });
+
+function uploadFixture(t,files,upload){
+ const prior=globalThis.document;globalThis.document={createElement:()=>new Element(),createElementNS:()=>new Element()};t.after(()=>{globalThis.document=prior;});
+ const form=new Element();form.footer=new Element();let composer;
+ composer=createAttachmentComposer({form,prompt:{},context:()=>({id:'session-a',active:true,connected:true}),upload,changed:()=>composer.render(),notice:()=>{}});
+ const picker=form.children[1];picker.files=files;picker.onchange();
+ return composer;
+}
+test('unreadable file can be manually retried without reuploading a completed sibling',async t=>{
+ const file=new File(['b'],'b.txt'),sent=[];let readable=false;
+ file.arrayBuffer=async()=>{if(!readable)throw Error('read failed');return new Uint8Array([98]).buffer;};
+ const composer=uploadFixture(t,[new File(['a'],'a.txt'),new File(['x'],'bad\\name'),file],async(id,p)=>{
+  sent.push(p.filename);return {success:true,path:'/owned/'+p.filename};
+ });
+ assert.equal(composer.count,2);
+ await assert.rejects(composer.prepare(),/b.txt/);
+ assert.equal(composer.uncertain,false);assert.deepEqual(sent,['a.txt']);
+ readable=true;assert.equal((await composer.prepare()).length,2);assert.deepEqual(sent,['a.txt','b.txt']);
+});
+test('explicit rejection allows manual retry but duplicate ID blocks re-upload',async t=>{
+ const calls=[];
+ let error=Object.assign(Error('inactive'),{status:409,rejected:true});
+ const composer=uploadFixture(t,[new File(['x'],'test.txt')],async(id,p)=>{calls.push(p.requestId);throw error;});
+ await assert.rejects(composer.prepare());assert.equal(composer.uncertain,false);assert.equal(calls.length,1);
+ error=Object.assign(Error('duplicate'),{status:409});
+ await assert.rejects(composer.prepare());assert.equal(composer.uncertain,true);assert.equal(calls[0],calls[1]);
+ await assert.rejects(composer.prepare());assert.equal(calls.length,2);
+});
+for(const result of [null,{success:false}]){
+ test('no retry for '+(result?'missing receipt':'timeout'),async t=>{
+  let count=0;
+  const other=uploadFixture(t,[new File(['x'],'other.txt')],async()=>{count++;if(!result)throw Error('timeout');return result;});
+  await assert.rejects(other.prepare());assert.equal(other.uncertain,true);await assert.rejects(other.prepare());assert.equal(count,1);
+ });
+}

@@ -64,7 +64,9 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
   // /setup#setup=<key>, so another local account or process cannot obtain it from this port.
   if(typeof setupKey!=='string'||!/^[a-f0-9]{64}$/.test(setupKey))throw Error('Invalid setup key');
   const setupNonce=setupKey,remoteStreams=new Set();
-  const uploads=new Map(),fileLinks=createFileLinks();
+  // Keep only the latest 100 confirmed responses. A compact key remains for the
+  // server lifetime so eviction or a lost receipt can never repeat a Hub write.
+  const seenUploads=new Set(),uploads=new Map(),fileLinks=createFileLinks();
   const target=new URL(upstream),decisions=new Set(),archives=new Set(),sessionMutations=new Set(),settingLocks=new Set(),handoffs=handoffTarget?createHandoffs(handoffTarget):null;
   if(!['127.0.0.1','localhost'].includes(target.hostname)||target.protocol!=='http:')throw Error('Loopback Hub required');
   if(taskTarget&&(!handoffTarget||taskTarget.machineId!==handoffTarget.machineId))throw Error('Task target must use the configured machine');
@@ -423,20 +425,38 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
         sessionMutations.add(mutationId);
       }
       if(req.method==='POST'&&u.pathname.endsWith('/upload')){
-        let payload,input;try{input=JSON.parse(body.toString());payload=uploadPayload(input);}catch{res.writeHead(400).end();return;}
+        const reply=(status,value)=>res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify(value));
+        let payload,input;try{input=JSON.parse(body.toString());payload=uploadPayload(input);}catch{reply(400,{rejected:true});return;}
         const id=u.pathname.split('/')[3];
-        const check=await fetch(new URL(`/api/sessions/${id}`,target),{headers,signal:controller.signal,redirect:'error'});
-        if(!check.ok){res.writeHead(check.status).end();return;}
-        if((await check.json()).session?.active!==true){res.writeHead(409).end();return;}
-        const key=id+':'+input.requestId,digest=createHash('sha256').update(body).digest('hex'),prior=uploads.get(key);
-        if(prior){if(prior.digest!==digest||!prior.result){res.writeHead(409).end();return;}res.writeHead(prior.status,{'Content-Type':'application/json'}).end(JSON.stringify(prior.result));return;}
-        if(uploads.size>=100){res.writeHead(503).end();return;}
-        const record={digest};uploads.set(key,record);
-        // An ambiguous upload is never automatically reissued. The browser only
-        // sends locally selected bytes, never a caller-selected destination path.
-        try{const result=await fetch(new URL(u.pathname,target),{method:'POST',headers,body:JSON.stringify(payload),signal:AbortSignal.timeout(60000),redirect:'error'});
-          record.result=await result.json();record.status=result.status;res.writeHead(result.status,{'Content-Type':'application/json'}).end(JSON.stringify(record.result));
-        }catch{res.writeHead(502,{'Content-Type':'application/json'}).end('{"error":"Upload result unconfirmed"}');}
+        try{
+          const check=await fetch(new URL(`/api/sessions/${id}`,target),{headers,signal:controller.signal,redirect:'error'});
+          if(!check.ok){await check.body?.cancel();reply(check.status,{rejected:true});return;}
+          if((await check.json()).session?.active!==true){reply(409,{rejected:true});return;}
+        }catch{reply(502,{rejected:true});return;}
+        const key=createHash('sha256').update(id+':'+input.requestId).digest('base64url');
+        const digest=createHash('sha256').update(body).digest('hex');
+        if(seenUploads.has(key)){
+          const prior=uploads.get(key);
+          if(prior?.digest===digest)reply(prior.status,prior.result);
+          else reply(409,{rejected:false});
+          return;
+        }
+        seenUploads.add(key);
+        try{
+          const response=await fetch(new URL(u.pathname,target),{method:'POST',headers,body:JSON.stringify(payload),signal:AbortSignal.timeout(60000),redirect:'error'});
+          // HAPI rejects these before invoking the file writer. Never trust an
+          // arbitrary upstream error body to authorize another upload.
+          if([400,401,403,404,413].includes(response.status)){
+            await response.body?.cancel();seenUploads.delete(key);reply(response.status,{rejected:true});return;
+          }
+          const result=await response.json();
+          if(!response.ok||result?.success!==true||typeof result.path!=='string'||!result.path){
+            reply(502,{rejected:false});return;
+          }
+          if(uploads.size>=100)uploads.delete(uploads.keys().next().value);
+          uploads.set(key,{digest,status:response.status,result});
+          reply(response.status,result);
+        }catch{reply(502,{rejected:false});}
         return;
       }
       if(usageRoute){

@@ -648,3 +648,30 @@ test('the HTML preview shell permits inline styles only inside its isolated fram
  assert.match(workspace.headers.get('content-security-policy'),/style-src 'self'/);
  await workspace.text();
 });
+
+test('long-running upload cache accepts new files and never forwards expired or uncertain IDs twice',async t=>{
+ let active=true,forwarded=0;
+ let malformed=false;
+ const hub=http.createServer(async(req,res)=>{
+  if(req.method==='GET')return res.end(malformed?'bad':JSON.stringify({session:{id,active}}));
+  for await(const chunk of req){}forwarded++;
+  if(forwarded===1)return res.writeHead(502).end('not json');
+  res.end(JSON.stringify({success:true,path:'/owned/'+forwarded}));
+ });
+ const listen=async server=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>{server.closeAllConnections();server.close();});return 'http://127.0.0.1:'+server.address().port;};
+ const origin=await listen(createServer({upstream:await listen(hub),sessionId:id}));
+ const post=async requestId=>{
+  const r=await fetch(origin+'/api/sessions/'+id+'/upload',{method:'POST',headers:{Origin:origin,Authorization:'Bearer synthetic','Content-Type':'application/json'},body:JSON.stringify({requestId,filename:'a.txt',mimeType:'text/plain',content:'YQ=='})});
+  return {status:r.status,body:await r.json().catch(()=>null)};
+ };
+ const lost=crypto.randomUUID(),first=crypto.randomUUID(),last=crypto.randomUUID();
+ assert.equal((await post(lost)).status,502);assert.equal((await post(first)).status,200);
+ for(let i=0;i<105;i++)assert.equal((await post(crypto.randomUUID())).status,200);
+ malformed=true;assert.equal((await post(last)).body?.rejected,true);malformed=false;
+ active=false;assert.equal((await post(last)).body?.rejected,true);active=true;
+ const success=await post(last);assert.equal(success.status,200);assert.deepEqual(await post(last),success);
+ for(const key of [lost,first]){
+  const duplicate=await post(key);assert.equal(duplicate.status,409);assert.ok(!duplicate.body?.rejected);
+ }
+ assert.equal(forwarded,108);
+});

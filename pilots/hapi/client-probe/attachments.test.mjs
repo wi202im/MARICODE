@@ -34,3 +34,11 @@ test('previews are dropped as a whole when the message body would exceed the ser
  assert.equal(fitPreviews(long,a)[0].id,fitPreviews(long,a)[0].id);
 });
 test('attachment sizes read naturally from bytes to megabytes',()=>{assert.equal(formatSize(18),'18 B');assert.equal(formatSize(1500),'2 KB');assert.equal(formatSize(5*1024*1024),'5.0 MB');});
+
+test('picker and upload reject the same invalid filenames and MIME types',()=>{
+ for(const name of ['a\\b.txt','folder/a.txt','a\nb.txt','x'.repeat(256)]){
+  assert.throws(()=>validateFiles([new File(['a'],name)]),/파일 이름/);
+ }
+ assert.throws(()=>validateFiles([new File(['a'],'a.txt',{type:'x'.repeat(256)})]),/형식/);
+ validateFiles([new File(['a'],'한글 사진.jpg')]);
+});

@@ -66,7 +66,12 @@ export async function startFakeHub({project,port=0}){
    if(rest==='/messages'&&req.method==='GET')return send({messages:[...messages(id),...(sent.get(id)??[])],page:{hasMore:false}});
    // Messages with attachments are echoed back so the sent bubble (thumbnail) can be checked.
    if(rest==='/messages'&&req.method==='POST'){const body=JSON.parse(await text(req));if(body.attachments){const list=sent.get(id)??[];list.push(msg(100+list.length,'user',{type:'text',text:body.text,attachments:body.attachments},900,{localId:body.localId}));sent.set(id,list);posted.push(body);}return send({ok:true});}
-   if(rest==='/upload'&&req.method==='POST'){const body=JSON.parse(await text(req));return send({success:true,path:'/ux-uploads/'+body.filename});}
+   if(rest==='/upload'&&req.method==='POST'){
+    const body=JSON.parse(await text(req));
+    if(body.filename===globalThis.uxRejectUploadOnce){
+     delete globalThis.uxRejectUploadOnce;res.statusCode=413;return send({success:false});
+    }
+    return send({success:true,path:'/ux-uploads/'+body.filename});}
    if(rest==='/messages/queued-state')return send({queuedLocalIds:[...(queued.get(id)??[])],indeterminateLocalIds:[],invokedLocalMessages:[]});
    if(req.method==='POST'&&/^\/messages\/[^/]+\/steer$/.test(rest)){const list=[...(queued.get(id)??[])];queued.set(id,new Set());return send({status:'steered',localId:list[0]??null});}
    if(req.method==='DELETE'&&rest.startsWith('/messages/')){const list=[...(queued.get(id)??[])];queued.set(id,new Set());return send({status:'cancelled',localId:list[0]??null});}

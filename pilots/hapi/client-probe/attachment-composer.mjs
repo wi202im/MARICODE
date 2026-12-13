@@ -46,7 +46,7 @@ export function createAttachmentComposer({form,prompt,context,upload,changed,not
    const card=document.createElement('div');card.className='attachment-chip '+entry.state;
    if(entry.preview){const image=document.createElement('img');image.src=entry.preview;image.alt=entry.name;card.append(image);}
    const label=document.createElement('span'),name=document.createElement('strong'),state=document.createElement('small');name.textContent=entry.name;
-   state.textContent=`${formatSize(entry.size)} · ${{local:'전송 시 업로드',uploading:'업로드 중',ready:'업로드 완료',unknown:'결과 미확인 · 재전송 안 함'}[entry.state]}`;label.append(name,state);card.append(label);
+   state.textContent=`${formatSize(entry.size)} · ${{local:'전송 시 업로드',retry:'보내기를 눌러 다시 시도',uploading:'업로드 중',ready:'업로드 완료',unknown:'결과 미확인 · 재전송 안 함'}[entry.state]}`;label.append(name,state);card.append(label);
    const remove=document.createElement('button');remove.type='button';remove.append(icon('close',document));remove.id='attachment-remove-'+entry.id;remove.setAttribute('aria-label',`${entry.name} 첨부 제거 (${index+1}/${selected.length})`);remove.disabled=disabled;
    remove.onclick=()=>{if(context().id!==owner||context().busy||context().pending)return;if(entry.preview)URL.revokeObjectURL(entry.preview);drafts.set(owner,entries().filter(e=>e!==entry));changed();};card.append(remove);list.append(card);
   }
@@ -54,13 +54,20 @@ export function createAttachmentComposer({form,prompt,context,upload,changed,not
  return {render,clear,clearAll(){for(const id of drafts.keys())clear(id);},get count(){return entries().length;},get uncertain(){return entries().some(e=>e.state==='unknown');},metadata(){if(entries().some(e=>e.state!=='ready'))throw Error('첨부 업로드 상태를 확인해 주세요.');return entries().map(e=>e.metadata);},
   async prepare(){const id=context().id,selected=entries();
    for(const entry of selected){
-    if(context().id!==id)throw Error('전송 대상이 바뀌었습니다.');if(entry.state==='ready')continue;if(entry.state!=='local')throw Error('첨부 결과가 미확인입니다. 자동으로 다시 업로드하지 않습니다.');
+    if(context().id!==id)throw Error('전송 대상이 바뀌었습니다.');if(entry.state==='ready')continue;if(entry.state!=='local'&&entry.state!=='retry')throw Error('첨부 결과가 미확인입니다. 자동으로 다시 업로드하지 않습니다.');
     entry.state='uploading';render();
-    try{const content=await fileBase64(entry.file);const result=await upload(id,{requestId:entry.id,filename:entry.name,mimeType:entry.type,content});entry.metadata=attachmentMetadata(entry,result);
+    let content;
+    try{content=await fileBase64(entry.file);}
+    catch{entry.state='retry';render();throw Error(entry.name+' 파일을 읽지 못했습니다. 다시 보내거나 파일을 제거해 주세요.');}
+    if(context().id!==id){entry.state='local';render();throw Error('전송 대상이 바뀌었습니다.');}
+    try{const result=await upload(id,{requestId:entry.id,filename:entry.name,mimeType:entry.type,content});entry.metadata=attachmentMetadata(entry,result);
      // Thumbnail is display-only; a decode failure still sends the attachment without it.
      if(entry.preview){try{const previewUrl=await thumbnail(entry.file);if(previewUrl)entry.metadata.previewUrl=previewUrl;}catch{}}
      entry.state='ready';}
-    catch(e){entry.state='unknown';throw e;}finally{render();}
+    catch(e){
+     if(e?.rejected===true){entry.state='retry';throw Error(entry.name+' 업로드가 거절되었습니다. '+e.message);}
+     entry.state='unknown';throw Error(entry.name+' 업로드 결과를 확인할 수 없습니다. 해당 파일을 제거하면 나머지를 보낼 수 있습니다.');
+    }finally{render();}
    }
    return selected.map(e=>e.metadata);
   }

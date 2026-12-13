@@ -190,6 +190,14 @@ export const scenarios=[
     input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));return document.querySelectorAll('.attachment-chip').length;})()`);
    if(count!==3||!await ui.evaluate("document.getElementById('notice').textContent.includes('c.bin')"))throw Error('첨부 수 또는 제외 안내 오류');
    return ui.expectVisible('.attachment-chip');}],
+  ['두 번째 파일 거절 뒤 수동 재시도 가능',async ui=>{
+   globalThis.uxRejectUploadOnce='b.bin';
+   try{
+    await ui.click('#send');await ui.expectVisible('.attachment-chip.retry',10000);
+    if(!await ui.evaluate("document.querySelector('.attachment-chip.ready strong')?.textContent==='a.bin'&&!document.getElementById('send').disabled"))throw Error('완료한 첨부 또는 수동 재시도 상태 오류');
+    return {changes:1};
+   }finally{delete globalThis.uxRejectUploadOnce;}
+  }],
   ['한 메시지로 보내기',async ui=>{await ui.click('#send');await ui.expectVisible('.bubble.user .sent-attachment',10000);
    const files=globalThis.uxHub.posted.at(-1)?.attachments;
    if(files?.map(a=>a.path).join(',')!=='/ux-uploads/a.bin,/ux-uploads/b.bin,/ux-uploads/d.bin')throw Error('첨부 누락 또는 순서 오류');
