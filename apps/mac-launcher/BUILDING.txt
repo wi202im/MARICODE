@@ -1,4 +1,4 @@
-MARICODE 1.4.4 — source build
+MARICODE 1.4.5 — source build
 
 This product source archive contains only apps/mac-launcher and
 pilots/hapi/client-probe. It excludes private Git history, execution data,
@@ -22,7 +22,7 @@ different artifacts. Existing app bundles include these files under
 Contents/Resources/hapi before signing; signed releases provide the source
 archive separately. Node's license is Contents/Resources/Node-LICENSE.txt.
 
-Extract MARICODE-1.4.4-source.tar.gz into an empty directory and run from it:
+Extract MARICODE-1.4.5-source.tar.gz into an empty directory and run from it:
 
 /path/to/node/bin/node apps/mac-launcher/build.mjs /path/to/node /new/app-output /path/to/hapi-artifacts --release
 /path/to/node/bin/node apps/mac-launcher/dmg.mjs /new/app-output/Maricode.app /new/dmg-output /path/to/upstream-sources
@@ -82,8 +82,8 @@ HAPI itself is a separately built upstream binary; Developer ID packaging
 changes its signature only. Its source
 archive contains bun.lock, build scripts and the upstream release workflow.
 That workflow uses setup-bun without a version argument; the root
-package.json declares packageManager bun@1.4.4. The supplied HAPI
-binary reports Bun 1.4.4+38afee6c8 via BUN_BE_BUN=1 hapi --revision.
+package.json declares packageManager bun@1.4.5. The supplied HAPI
+binary reports Bun 1.4.5+38afee6c8 via BUN_BE_BUN=1 hapi --revision.
 Bun-LICENSE.md preserves the upstream notice for that exact runtime commit.
 Matching upstream source acquisition (no installation required):
 - Bun commit: 38afee6c84fcf48c0edb2466aa4b27d287a59c30
@@ -125,9 +125,9 @@ from the installed app and do not change application data.
 The upstream relink instructions are preserved in Bun-LICENSE.md. Bun source
 includes its build scripts and WebKit source includes JavaScriptCore, WTF,
 bmalloc, WebCore and Tools/Scripts/build-webkit. The previous HAPI 0.33.3 source build was exercised on Apple Silicon using the embedded Bun
-1.4.4 runtime: frozen-lockfile install with --ignore-scripts, build:web,
+1.4.5 runtime: frozen-lockfile install with --ignore-scripts, build:web,
 hub generate:embedded-web-assets and cli build:exe:allinone. The resulting
-CLI reported HAPI 0.33.3 and embedded Bun 1.4.4+38afee6c8. The rebuilt Hub authenticated and its Runner connected in an isolated local
+CLI reported HAPI 0.33.3 and embedded Bun 1.4.5+38afee6c8. The rebuilt Hub authenticated and its Runner connected in an isolated local
 trial. After normal shutdown, the same token and Runner connection worked
 on restart using the supported reprepare/start sequence. That source rebuild has not been repeated for 0.37.2. AI conversations
 and byte-for-byte reproduction were not tested for this rebuild.
@@ -172,7 +172,7 @@ Use the resulting executable build/release-local/bun as CUSTOM_BUN below.
 Bun's original notice also documents the debug alternative, bun run build:local.
 
 In the extracted HAPI source, install its locked build dependencies with
-Bun 1.4.4 and prepare the embedded web assets:
+Bun 1.4.5 and prepare the embedded web assets:
 
   bun install --frozen-lockfile --ignore-scripts
   bun run build:web

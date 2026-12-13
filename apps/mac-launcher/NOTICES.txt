@@ -1,9 +1,9 @@
-Maricode 1.4.4 — distribution notices
+Maricode 1.4.5 — distribution notices
 
 MARICODE product code: AGPL-3.0-only. Full text: MARICODE-LICENSE.txt
 in the app, LICENSE in the source repository and release attachments.
 Source repository: https://github.com/wi202im/MARICODE
-Release source: MARICODE-1.4.4-source.tar.gz, supplied beside the DMG.
+Release source: MARICODE-1.4.5-source.tar.gz, supplied beside the DMG.
 No warranty is provided; see the respective license texts.
 
 Distribution inventory (paths below are relative to Contents/Resources)
@@ -31,7 +31,7 @@ Distribution inventory (paths below are relative to Contents/Resources)
   MIT/Unlicense and bundled PCRE2 10.43 terms additionally appear in
   hapi/DEPENDENCY-NOTICES.txt; the upstream ripgrep stub alone is not the
   complete license. HAPI's source snapshot includes its native-tool archives.
-- Embedded Bun 1.4.4+38afee6c8: hapi/Bun-LICENSE.md preserves the exact
+- Embedded Bun 1.4.5+38afee6c8: hapi/Bun-LICENSE.md preserves the exact
   upstream runtime credits, including JavaScriptCore/WebKit and linked
   libraries. Bun itself is MIT; component terms remain separate.
   SOURCE-LINKS.txt points to these matching source archives:
