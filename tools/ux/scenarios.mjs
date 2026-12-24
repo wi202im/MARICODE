@@ -94,7 +94,7 @@ export const scenarios=[
   ['홈 화면 추가 안내, 코드는 쓰지 않음',async ui=>{const r=JSON.parse(await ui.evaluate("JSON.stringify([document.getElementById('pair-status')?.textContent,document.getElementById('pair-open')?.getAttribute('href'),location.hash])"));
    if(!r[0].includes('홈 화면에 추가')||r[1]!=='/workspace#code='+globalThis.uxIphoneCode||r[2]!==''||!globalThis.uxPairing.status.active)throw Error('상태: '+JSON.stringify(r));return {changes:1};}]]},
  {name:'로그인 유지 기기 끊기',goal:'서버 Mac에서 로그인 유지 중인 기기를 보고 끊는다',session:ids.claude,steps:[
-  ['다른 기기 연결 코드 열기',ui=>ui.click('#pairing-open')],['기기 목록에 휴대폰이 보임',ui=>ui.expectVisible('#pairing-devices button')],
+  ['다른 기기 연결 코드 열기',async ui=>{const exp=Math.floor(Date.now()/1000)+3600;await globalThis.uxDeviceLogins.register('예시 휴대폰',`x.${Buffer.from(JSON.stringify({exp})).toString('base64url')}.x`);return ui.click('#pairing-open');}],['기기 목록에 휴대폰이 보임',ui=>ui.expectVisible('#pairing-devices button')],
   ['끊기',async ui=>{globalThis.uxDevicesBefore=await ui.evaluate("document.querySelectorAll('#pairing-devices button').length");return ui.click('#pairing-devices button');}],['끊은 기기가 목록에서 빠짐',async ui=>{await ui.wait(800);const n=await ui.evaluate("document.querySelectorAll('#pairing-devices button').length");if(n!==globalThis.uxDevicesBefore-1)throw Error(`기기 수 ${globalThis.uxDevicesBefore} → ${n}`);return {changes:1};}]]},
  {name:'컴퓨터 설정 보기',goal:'이 Mac 설정에서 작업 방식을 보고 다른 기기 접속을 켤 곳을 찾는다',steps:[
   ['키 없이 연 설정 화면은 아무것도 읽지 않음',async ui=>{await ui.evaluate("location.href='/setup';true");await ui.wait(1500);const t=await ui.evaluate("document.getElementById('status')?.textContent??''");if(!/Mac 앱 메뉴/.test(t))throw Error('안내 없음: '+t);if(await ui.evaluate("!!document.getElementById('server').checked"))throw Error('설정을 읽음');return {changes:1};}],
@@ -226,6 +226,22 @@ export const scenarios=[
   ['세션과 무관한 항목이 없음',async ui=>{const extra=await ui.evaluate("[...document.querySelectorAll('.connection-panel button,.connection-panel span')].filter(e=>!e.hidden&&e.offsetParent).map(e=>e.textContent.trim()).filter(t=>/AI 계정|AI 연결|실시간 연결 끊기|http|기기 연결/.test(t)).join(', ')");if(extra)throw Error('남은 항목: '+extra);return {changes:1};}],
   ['상태 다시 확인',ui=>ui.click('#sync')],['메뉴가 닫힘',async ui=>{if(await ui.evaluate("document.querySelector('details.connection-menu')?.open"))throw Error('메뉴가 열린 채 남음');return {changes:1};}]]},
  // Needs the Runner's project registry: run at L3 (isolated real instance).
+ {name:'끊긴 실시간 연결 스스로 복구',goal:'대화를 여는 첫 조회가 실패하거나 다시 연결하는 중에 화면으로 돌아와도 입력할 수 있는 상태로 돌아온다',session:ids.claude,steps:[
+  ['조회가 실패하는 대화 열기',async ui=>{await ui.wait(1500);globalThis.uxFailReads=ids.codex;const r=await ui.click(`.task[data-session-id="${ids.codex}"]`);globalThis.uxFailReads=null;return r;}],
+  ['서버가 돌아오면 다시 연결됨',async ui=>{for(let i=0;i<30;i++){if(!await ui.evaluate("document.getElementById('archive').disabled"))return {changes:1};await ui.wait(200);}throw Error('연결이 돌아오지 않음: '+await ui.evaluate("document.getElementById('notice').textContent"));}],
+  ['다시 연결하는 중에 앱으로 돌아오기',async ui=>{globalThis.uxSlowReads=500;await ui.evaluate("window.dispatchEvent(new Event('offline'));window.dispatchEvent(new Event('online'));true");await ui.wait(300);await ui.evaluate("document.dispatchEvent(new Event('visibilitychange'));true");await ui.wait(1500);globalThis.uxSlowReads=0;return {changes:1};}],
+  ['연결된 상태로 돌아옴',async ui=>{for(let i=0;i<30;i++){if(!await ui.evaluate("document.getElementById('archive').disabled"))return {changes:1};await ui.wait(200);}throw Error('연결이 돌아오지 않음');}]]},
+ {name:'보고 있지 않은 실행 중 세션 제거',goal:'다른 대화를 보면서 실행 중인 세션을 목록에서 제거하면 그 세션만 종료하고 정리한다',session:ids.claude,runner:true,steps:[
+  ['세션 관리 열기',async ui=>{await ui.wait(1500);return ui.click('결제 API 리팩터링 관리');}],
+  ['세션 제거',ui=>ui.click('#navigation-remove')],['목록에서만 제거',ui=>ui.click('#navigation-confirm-remove')],
+  ['그 세션만 종료되고 목록에서 사라짐',async ui=>{for(let i=0;i<30&&!globalThis.uxManaged.length;i++)await ui.wait(200);await ui.wait(1000);
+   const ended=globalThis.uxHub.hits.filter(h=>h.endsWith('/archive')),left=await ui.evaluate(`!!document.querySelector('.task[data-session-id="${ids.codex}"]')`);
+   if(ended.length!==1||!ended[0].includes(ids.codex)||globalThis.uxManaged.length!==1||globalThis.uxManaged[0].id!==ids.codex||left)throw Error(JSON.stringify({ended,managed:globalThis.uxManaged,left,notice:await ui.evaluate("document.getElementById('notice').textContent")}));return {changes:1};}]]},
+ {name:'답변을 고르는 중에 새 메시지 받기',goal:'글을 선택하고 도구 내역을 펼친 채 새 메시지가 와도 선택과 펼침이 그대로 남는다',session:ids.codex,steps:[
+  ['답변 글 선택',async ui=>{await ui.wait(1000);await ui.evaluate("(()=>{const p=document.querySelector('#messages .bubble.agent p');window.__kept=p;getSelection().selectAllChildren(p);document.querySelector('#messages .reasoning-block').open=true;return true;})()");return {changes:1};}],
+  ['새 메시지 도착',async ui=>{globalThis.uxExtra=[{session:ids.codex,id:'extra-1',seq:90,localId:null,createdAt:Date.now(),content:{role:'agent',content:{type:'codex',data:{type:'message',message:'추가 확인을 마쳤습니다.'}}}}];await ui.evaluate("document.dispatchEvent(new Event('visibilitychange'));true");await ui.wait(1500);globalThis.uxExtra=null;
+   const r=JSON.parse(await ui.evaluate("JSON.stringify([document.getElementById('messages').textContent.includes('추가 확인을 마쳤습니다.'),getSelection().toString(),window.__kept.isConnected,document.querySelector('#messages .reasoning-block').open])"));
+   if(!r[0]||!r[1].includes('오류 처리를 한 곳으로')||!r[2]||!r[3])throw Error(JSON.stringify(r));return {changes:1};}]]},
  {name:'새 대화 시작 화면',goal:'새 대화를 시작하는 화면을 열고 닫는다',session:ids.claude,needs:'프로젝트 목록(L3)',steps:[
   ['대화 추가',ui=>ui.click('#new-task-toggle')],['닫기',ui=>ui.click('#close-new-task')]]}
 ];

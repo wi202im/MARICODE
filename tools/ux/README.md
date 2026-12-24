@@ -6,7 +6,10 @@
 ```
 PATH=.runtime/node-root/bin:$PATH npm run ux            # 전체
 PATH=.runtime/node-root/bin:$PATH npm run ux -- 파일     # 이름에 ‘파일’이 든 과업만
+for i in 1 2 3 4 5 6; do node tools/ux/run.mjs $i/6 & done; wait   # 여섯으로 나눠 동시에(약 1분). 결과 폴더도 나뉜다
 ```
+
+나눠 돌릴 수 있도록 과업은 다른 과업이 남긴 상태에 기대지 않는다.
 
 결과: `.runtime/ux/<시각>/report.md`(Git 제외) — 과업별 단계, 실패, 1.5초 안 반응 여부, 화면 문제, 오류와 단계별 캡처.
 

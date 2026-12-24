@@ -42,7 +42,8 @@ const agyBusyMessages=()=>[
  msg(3,'user',{type:'text',text:'변경 범위는 최소한으로 유지해줘'},25,{localId:'queued-agy-1'})];
 
 export async function startFakeHub({project,port=0}){
- const hits=[],sent=new Map(),posted=[];const queued=new Map([[ids.busy,new Set(['queued-1'])],[ids.agyBusy,new Set(['queued-agy-1'])]]);
+ // globalThis.uxFailReads: this session's reads fail; uxSlowReads: every session read takes this many ms (reconnect scenario).
+ const hits=[],ended=new Set(),sent=new Map(),posted=[];const queued=new Map([[ids.busy,new Set(['queued-1'])],[ids.agyBusy,new Set(['queued-agy-1'])]]);
  const text=async req=>{let b='';for await(const c of req)b+=c;return b;};
  let question={q1:{tool:'AskUserQuestion',arguments:{questions:[{question:'어디에 배포할까요?',header:'배포',multiSelect:false,options:[{label:'스테이징',description:'먼저 확인'},{label:'운영'}]}]},createdAt:Date.now()}};
  // HAPI 0.37.2 resume re-registers old Codex async questions; one fresh question was asked in this run.
@@ -50,7 +51,7 @@ export async function startFakeHub({project,port=0}){
  const replayed=Object.fromEntries([asyncQuestion('old-1','지난주 배포를 진행할까요?',Date.now()-9*86400000),asyncQuestion('old-2','로그 형식을 바꿀까요?',Date.now()-6*86400000),asyncQuestion('old-3','테스트를 더 추가할까요?',Date.now()-2*86400000),asyncQuestion('new-1','지금 브랜치를 정리할까요?',Date.now()-60000)]);
  const flavor=id=>id===ids.agyBusy?'agy':[ids.codex,ids.replayed].includes(id)?'codex':'claude';
  // globalThis.uxCodexEnded: the Codex session is ended until resumed (model list scenario).
- const session=id=>({id,active:!(id===ids.codex&&globalThis.uxCodexEnded),activeAt:Date.now(),updatedAt:Date.now(),thinking:id===ids.agyBusy||id===ids.busy&&globalThis.uxBusyThinking!==false,metadata:{path:project,flavor:flavor(id),...(id===ids.agyBusy?{agyProtocol:'acp'}:{}),machineId:'ux-mac',host:'ux-mac',name:sessionList.find(s=>s.id===id)?.label},
+ const session=id=>({id,active:!(id===ids.codex&&globalThis.uxCodexEnded)&&!ended.has(id),metadataVersion:1,agentStateVersion:1,activeAt:Date.now(),updatedAt:Date.now(),thinking:id===ids.agyBusy||id===ids.busy&&globalThis.uxBusyThinking!==false,metadata:{path:project,flavor:flavor(id),...(id===ids.agyBusy?{agyProtocol:'acp'}:{}),machineId:'ux-mac',host:'ux-mac',name:sessionList.find(s=>s.id===id)?.label},
   agentState:{requests:id===ids.question?question:id===ids.replayed?replayed:{},controlledByUser:false,...(id===ids.agyBusy?{steeringActive:true}:{})},permissionMode:id===ids.agyBusy?'request-review':'default',modelMode:'default'});
  const messages=id=>id===ids.claude?claudeMessages(project):id===ids.busy?busyMessages(project):id===ids.agyBusy?agyBusyMessages():codexMessages();
  const inside=p=>{const full=resolve(project,p||'.');if(relative(project,full).startsWith('..'))throw Error('outside');return full;};
@@ -62,8 +63,9 @@ export async function startFakeHub({project,port=0}){
    if(u.pathname==='/api/events'){res.writeHead(200,{'Content-Type':'text/event-stream'});res.write(': ok\n\n');return;}
    let m=/^\/api\/sessions\/([^/]+)(\/.*)?$/.exec(u.pathname);if(!m)return send({});
    const [,id,rest='']=m;
+   if(req.method==='GET'&&(!rest||rest==='/messages')){if(globalThis.uxSlowReads)await new Promise(r=>setTimeout(r,globalThis.uxSlowReads));if(globalThis.uxFailReads===id){res.statusCode=503;return send({});}}
    if(!rest)return send({session:session(id)});
-   if(rest==='/messages'&&req.method==='GET')return send({messages:[...messages(id),...(sent.get(id)??[])],page:{hasMore:false}});
+   if(rest==='/messages'&&req.method==='GET')return send({messages:[...messages(id),...(sent.get(id)??[]),...(globalThis.uxExtra??[]).filter(m=>m.session===id)],page:{hasMore:false}});
    // Messages with attachments are echoed back so the sent bubble (thumbnail) can be checked.
    if(rest==='/messages'&&req.method==='POST'){const body=JSON.parse(await text(req));if(body.attachments){const list=sent.get(id)??[];list.push(msg(100+list.length,'user',{type:'text',text:body.text,attachments:body.attachments},900,{localId:body.localId}));sent.set(id,list);posted.push(body);}return send({ok:true});}
    if(rest==='/upload'&&req.method==='POST'){
@@ -76,7 +78,8 @@ export async function startFakeHub({project,port=0}){
    if(req.method==='POST'&&/^\/messages\/[^/]+\/steer$/.test(rest)){const list=[...(queued.get(id)??[])];queued.set(id,new Set());return send({status:'steered',localId:list[0]??null});}
    if(req.method==='DELETE'&&rest.startsWith('/messages/')){const list=[...(queued.get(id)??[])];queued.set(id,new Set());return send({status:'cancelled',localId:list[0]??null});}
    if(rest==='/abort')return send({ok:true});
-   if(rest==='/resume'&&req.method==='POST'){if(id===ids.codex)globalThis.uxCodexEnded=false;return send({ok:true});}
+   if(rest==='/archive'&&req.method==='POST'){ended.add(id);return send({ok:true});}
+   if(rest==='/resume'&&req.method==='POST'){ended.delete(id);if(id===ids.codex)globalThis.uxCodexEnded=false;return send({ok:true});}
    // Like HAPI: Codex reports models only from a running session.
    if(rest==='/codex-models'){if(id===ids.codex&&globalThis.uxCodexEnded){res.writeHead(409);return send({error:'Session is inactive'});}return send({success:true,models:[{id:'gpt-6.1-sol',displayName:'gpt-6.1-sol',isDefault:true,supportedReasoningEfforts:['low','medium','high']},{id:'gpt-6-astra',displayName:'gpt-6-astra'}]});}
    if(id===ids.replayed&&/^\/permissions\/[^/]+\/deny$/.test(rest)){delete replayed[decodeURIComponent(rest.split('/')[2])];return send({ok:true});}
