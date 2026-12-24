@@ -2,9 +2,9 @@
 
 A Mac workspace for Claude, Codex and Gemini (Antigravity) coding sessions, with a remote web client.
 
-**Maricode 1.4.5** [Download the Apple Silicon Mac DMG](https://github.com/wi202im/MARICODE/releases/download/v1.4.5/MARICODE-1.4.5-arm64.dmg) or see the [release notes, sources and checksums](https://github.com/wi202im/MARICODE/releases/tag/v1.4.5). HAPI 0.37.2 and Node are included.
+**Maricode 1.4.6** [Download the Apple Silicon Mac DMG](https://github.com/wi202im/MARICODE/releases/download/v1.4.6/MARICODE-1.4.6-arm64.dmg) or see the [release notes, sources and checksums](https://github.com/wi202im/MARICODE/releases/tag/v1.4.6). HAPI 0.37.2 and Node are included.
 
-**1.4.5 update** Uploads continue after 100 files. The picker skips invalid filenames. If a file cannot be read or the server rejects it before upload, press Send again to retry without uploading completed files twice. Preserves settings, project registrations and conversations created in 1.1.0. This version does not run the 1.1.0 full reset. Finish active work and quit the previous app before replacing it.
+**1.4.6 update** Improves recovery when the live connection drops, fixes ending a session from another conversation, and speeds up updates in long conversations. Finish active work and quit the previous app before replacing it.
 
 
 App, menu and Dock names use **Maricode**; the native title bar displays the installed version. HAPI corresponding source is provided as a separate release attachment, with licenses and notices retained inside the app.
