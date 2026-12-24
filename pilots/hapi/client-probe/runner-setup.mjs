@@ -484,15 +484,17 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
   async workspaceChoices(authorization,key){const p=await selectedProject(authorization,key);return p.path===await generalDirectory()?{kind:'folder',path:p.path,branches:[],worktrees:[]}:workspaceChoices(p.path);},
   async ready(authorization,project,agent){await authorize(authorization);return exclusive(()=>ensureReady(authorization,project,agent));},
   async reconcileResume(id,authorization){
-   await authorize(authorization);
+   // Runs on every session read: nothing to settle costs no Hub request.
    if(resumePending?.id!==id)return true;
+   await authorize(authorization);
    if(busy)return false;
    return exclusive(async()=>{
     const pending=resumePending;if(!pending||pending.id!==id)return true;
-    // Only this owner's failed resume is recoverable here. A restart, failed
+    // Only this owner's unconfirmed resume or archive is recoverable here. A restart, failed
     // stop, or online machine alone never grants process ownership/readiness.
     if(phase!=='unknown'||child!==pending.child||c.directory!==pending.directory)return false;
-    // A resume that never became active is released only after a settle window, and never replayed.
+    // Released only after a settle window, and never replayed: a resume that never became active, or an archive.
+    // HAPI ends a session for up to 90 s plus a 30 s RPC, so one still active is only known not to have ended after that.
     const settled=now()-pending.failedAt>=15000,release=async next=>{if(next==='exited')await writeFile(join(c.directory,'runner-stopped.json'),'{}',{mode:0o600,flag:'wx'}).catch(e=>{if(e.code!=='EEXIST')throw e;});await rm(join(c.directory,'session-operation.json'),{force:true});resumePending=null;phase=next;return true;};
     if(!child?.running)return settled?release('exited'):false;
     try{
@@ -500,6 +502,7 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
      const r=await fetch(c.hubUrl+'/api/sessions/'+encodeURIComponent(id),{headers:{authorization},redirect:'error',signal:AbortSignal.timeout(5000)});
      if(!r.ok)return false;const s=(await r.json()).session,m=s?.metadata;
      if(s?.id===id&&s.active===false&&m?.machineId===pending.machineId)return settled?release('running'):false;
+     if(pending.archive&&s?.id===id&&s.active===true&&m?.machineId===pending.machineId)return now()-pending.failedAt>=120000?release('running'):false;
      if(!pending.nativeId)return false;
      if(s?.id!==id||s.active!==true||m?.machineId!==pending.machineId||m?.path!==pending.path||m?.flavor!==pending.flavor||m?.[pending.nativeKey]!==pending.nativeId||!child.running)return false;
      await rm(join(c.directory,'session-operation.json'));
@@ -507,7 +510,7 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
     }catch{return false;}
    });
   },
-  async runSessionMutation(fn,{resume}={}){
+  async runSessionMutation(fn,{resume,session}={}){
    return exclusive(async()=>{if(await state()!=='running')throw Object.assign(Error('Runner not available'),{status:409});
     let pending=null;
     if(resume){
@@ -521,6 +524,7 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
      if(!owner&&(JSON.parse(await readFile(c.accountConfig,'utf8'))).cliConnectionRequired)throw Object.assign(Error('현재 연결한 CLI에서 이 대화의 원본 기록을 찾지 못했습니다. 기존 대화 찾기로 다시 연결하세요.'),{rejected:true,status:409,reason:'ACCOUNT_MISMATCH'});
      pending={id:resume.id,machineId:m.machineId,path:m.path,flavor:m.flavor,nativeKey,nativeId:typeof m[nativeKey]==='string'?m[nativeKey]:null,child,directory:c.directory};
     }
+    else if(session)pending={id:session,archive:true,machineId:await machineId(c),child,directory:c.directory};
     const marker=join(c.directory,'session-operation.json');let recorded=false;
     try{
      await writeFile(marker,JSON.stringify({version:1,kind:resume?'resume':'session'}),{flag:'wx',mode:0o600,flush:true});recorded=true;

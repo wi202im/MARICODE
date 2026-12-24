@@ -186,6 +186,40 @@ test('archive authenticates, checks displayed state, and does not replay an unce
  assert.equal((await post()).status,409);assert.equal(count,1);
 });
 
+test('an archive whose check failed was never sent, so the Runner is not left unconfirmed',async t=>{
+ let reads=0,posts=0,unconfirmed=0;
+ const upstream=http.createServer((req,res)=>{if(req.method==='POST'){posts++;res.end('{"ok":true}');return;}reads++;res.destroy();});
+ await new Promise(r=>upstream.listen(0,'127.0.0.1',r));
+ const service={workspace:async()=>[{id,project:'/trial'}],runSessionMutation:async fn=>{try{return await fn();}catch(e){unconfirmed++;throw e;}}};
+ const server=createServer({upstream:`http://127.0.0.1:${upstream.address().port}`,runnerService:service});await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ t.after(()=>{for(const s of [server,upstream]){s.closeAllConnections();s.close();}});
+ const origin=`http://127.0.0.1:${server.address().port}`;
+ const r=await fetch(origin+`/api/sessions/${id}/archive`,{method:'POST',headers:{Origin:origin,Authorization:'Bearer synthetic','Content-Type':'application/json'},body:JSON.stringify({requestId:'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',expected:{metadataVersion:2,agentStateVersion:3}})});
+ assert.equal(r.status,502);assert.equal((await r.json()).rejected,true);assert.ok(reads>=1);assert.equal(posts,0);assert.equal(unconfirmed,0);
+});
+
+test('approvals keep working past 500 requests; only a definite Hub rejection may be decided again',async t=>{
+ let current='r0',status=200,posts=0;const request={tool:'Bash',arguments:{command:'ls'}};
+ const upstream=http.createServer((req,res)=>{res.setHeader('Content-Type','application/json');if(req.method==='POST'){posts++;res.writeHead(status).end(JSON.stringify({ok:status===200}));return;}res.end(JSON.stringify({session:{id,active:true,metadata:{flavor:'claude'},agentState:{requests:{[current]:request}}}}));});
+ await new Promise(r=>upstream.listen(0,'127.0.0.1',r));
+ const server=createServer({upstream:`http://127.0.0.1:${upstream.address().port}`,sessionId:id});await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ t.after(()=>{for(const s of [server,upstream]){s.closeAllConnections();s.close();}});
+ const origin=`http://127.0.0.1:${server.address().port}`;
+ const deny=async()=>{const r=await fetch(origin+`/api/sessions/${id}/permissions/${current}/deny`,{method:'POST',headers:{Origin:origin,Authorization:'Bearer synthetic','Content-Type':'application/json'},body:JSON.stringify({expected:request})});return [r.status,(await r.json()).rejected];};
+ for(let i=0;i<=500;i++){current='r'+i;assert.equal((await deny())[0],200);}
+ current='r0';assert.deepEqual(await deny(),[409,false]);assert.equal(posts,501);
+ current='refused';status=409;assert.deepEqual(await deny(),[409,true]);status=200;assert.equal((await deny())[0],200);
+ current='lost';status=502;assert.equal((await deny())[0],502);status=200;assert.deepEqual(await deny(),[409,false]);assert.equal(posts,504);
+});
+
+test('a Korean name split between network chunks is read intact',async t=>{
+ let received;const service={workspace:async()=>[],navigation:async()=>({}),manage:async(auth,input)=>{received=input;return {ok:true};}};
+ const server=createServer({upstream:'http://127.0.0.1:1',runnerService:service});await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>{server.closeAllConnections();server.close();});
+ const {port}=server.address(),input={kind:'session',id,action:'rename',name:'결제 화면'},bytes=Buffer.from(JSON.stringify(input)),cut=bytes.indexOf(Buffer.from('결'))+1;
+ const status=await new Promise((resolve,reject)=>{const req=http.request({port,host:'127.0.0.1',method:'POST',path:'/api/navigation',headers:{Origin:`http://127.0.0.1:${port}`,Authorization:'Bearer synthetic','Content-Type':'application/json','Content-Length':bytes.length}},res=>{res.resume();resolve(res.statusCode);});req.on('error',reject);req.setNoDelay(true);req.write(bytes.subarray(0,cut));setTimeout(()=>req.end(bytes.subarray(cut)),40);});
+ assert.equal(status,200);assert.deepEqual(received,input);
+});
+
 test('archive and other session mutations exclude each other in both directions',async t=>{
  let release,entered,posts=0;
  const upstream=http.createServer(async(req,res)=>{

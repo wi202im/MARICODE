@@ -153,7 +153,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
           try{
             if(req.method==='GET'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify(await registrationService.list()));return;}
             if(req.method!=='POST'||req.headers.origin!==`http://${host}`){res.writeHead(405).end();return;}
-            let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096){res.writeHead(413).end();return;}}
+            req.setEncoding('utf8');let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096){res.writeHead(413).end();return;}}
             const result=await registrationService.register(JSON.parse(body));res.setHeader('Content-Type','application/json');res.end(JSON.stringify(result));
           }catch{res.writeHead(409,{'Content-Type':'application/json'}).end(JSON.stringify({error:'등록 결과를 확정하지 못했습니다. 목록을 다시 확인하세요.'}));}return;
         }
@@ -192,7 +192,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
           if(u.pathname==='/api/environment'){
             if(req.method==='POST'){
               if(req.headers['x-setup-nonce']!==setupNonce||req.headers.origin!==`http://${host}`){res.writeHead(403).end();return;}
-              let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>2048){res.writeHead(413).end();return;}}
+              req.setEncoding('utf8');let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>2048){res.writeHead(413).end();return;}}
               try{await environment.save(JSON.parse(body));for(const stream of remoteStreams)stream.destroy();remoteStreams.clear();}
               catch{res.writeHead(409,{'Content-Type':'application/json'}).end(JSON.stringify({error:'설정을 저장하지 못했습니다. 현재 설정을 다시 조회하세요.'}));return;}
             }else if(req.method!=='GET'){res.writeHead(405).end();return;}
@@ -264,7 +264,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
       if(u.pathname==='/api/session-terminal'){
         if(!localImport||u.search||!['GET','POST'].includes(req.method)||!runnerService?.openSessionTerminal){res.writeHead(403).end();return;}
         try{
-          let raw='';if(req.method==='POST')for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>1024){res.writeHead(413).end();return;}}
+          req.setEncoding('utf8');let raw='';if(req.method==='POST')for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>1024){res.writeHead(413).end();return;}}
           const result=req.method==='GET'?await runnerService.sessionTerminalStatus(req.headers.authorization):await runnerService.openSessionTerminal(req.headers.authorization,JSON.parse(raw));
           res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify(result));
         }catch(error){res.writeHead([401,403].includes(error.status)?error.status:409,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:error.rejected===true,error:error.rejected?error.message:'터미널 실행 상태를 확인하지 못했습니다. 터미널 창을 먼저 확인하세요. 자동으로 다시 열지 않습니다.'}));}
@@ -274,7 +274,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
         // Adding or switching accounts restarts this computer's Runner; only the local app may do it.
         if(u.search||!['GET','POST'].includes(req.method)||req.method==='POST'&&!localImport){res.writeHead(403).end();return;}
         try{
-          let raw='';if(req.method==='POST')for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>4096){res.writeHead(413).end();return;}}
+          req.setEncoding('utf8');let raw='';if(req.method==='POST')for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>4096){res.writeHead(413).end();return;}}
           const result=req.method==='GET'?await runnerService.accountProfiles(req.headers.authorization):await runnerService.accountProfile(req.headers.authorization,JSON.parse(raw));
           res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify(result));
         }catch(error){res.writeHead([401,403].includes(error.status)?error.status:409,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:error.rejected===true,error:error.rejected?(error.userMessage??error.message):'계정 전환 결과를 확인하지 못했습니다. AI 계정 상태를 다시 확인하세요.'}));}
@@ -286,7 +286,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
         if(!localImport||!importer){res.writeHead(403).end();return;}
         if(req.method!=='POST'||u.search){res.writeHead(405).end();return;}
         try{
-          let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>8192){res.writeHead(413).end();return;}}
+          req.setEncoding('utf8');let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>8192){res.writeHead(413).end();return;}}
           const result=await importer.call(runnerService,req.headers.authorization,JSON.parse(raw),u.pathname.endsWith('/list')?'list':u.pathname.endsWith('/check')?'check':'import');
           res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(result));
         }catch(error){res.writeHead([401,403].includes(error.status)?error.status:409,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:error.rejected===true,reason:error.reason,error:error.userMessage??'가져오기 결과를 확인하지 못했습니다. 원본은 변경하지 않았습니다. 결과 확인 후 폴더·기록 변경 여부와 실행기 상태를 확인하세요.'}));}return;
@@ -312,7 +312,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
         try{let result;
           if(req.method==='GET')result=await runnerService.navigation(req.headers.authorization);
           else if(req.method==='POST'){
-            let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>2048){res.writeHead(413).end();return;}}
+            req.setEncoding('utf8');let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>2048){res.writeHead(413).end();return;}}
             result=await runnerService.manage(req.headers.authorization,JSON.parse(raw));
           }else{res.writeHead(405).end();return;}
           res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(result));
@@ -321,7 +321,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
       if(runnerWorkspace&&runnerService.branches&&['/api/branches','/api/branch-pin','/api/branch-remote','/api/branch-pull'].includes(u.pathname)){
         try{let result;
           if(req.method==='GET'&&['/api/branches','/api/branch-remote'].includes(u.pathname)){const id=u.searchParams.get('session');if([...u.searchParams.keys()].some(k=>k!=='session')||!/^[a-f0-9-]{36}$/.test(id??'')){res.writeHead(400).end();return;}result=await (u.pathname==='/api/branches'?runnerService.branches(req.headers.authorization,id):runnerService.branchRemote(req.headers.authorization,id));}
-          else if(req.method==='POST'&&['/api/branch-pin','/api/branch-pull'].includes(u.pathname)&&!u.search){let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>4096){res.writeHead(413).end();return;}}result=await (u.pathname==='/api/branch-pin'?runnerService.branchPin:runnerService.branchPull)(req.headers.authorization,JSON.parse(raw));}
+          else if(req.method==='POST'&&['/api/branch-pin','/api/branch-pull'].includes(u.pathname)&&!u.search){req.setEncoding('utf8');let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>4096){res.writeHead(413).end();return;}}result=await (u.pathname==='/api/branch-pin'?runnerService.branchPin:runnerService.branchPull)(req.headers.authorization,JSON.parse(raw));}
           else{res.writeHead(405).end();return;}
           res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify(result));
         }catch(error){res.writeHead([401,403].includes(error.status)?error.status:409,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:true,error:error.message}));}return;
@@ -338,7 +338,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
           if(req.method==='GET'&&u.pathname==='/api/projects'){
             if(runnerService.projects)result={projects:await runnerService.projects(req.headers.authorization)};else{const t=await runnerService.target(req.headers.authorization);result={projects:[{key:'',label:t.project}]};}
           }else if(req.method==='POST'&&u.pathname!=='/api/projects'){
-            let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>2048){res.writeHead(413).end();return;}}
+            req.setEncoding('utf8');let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>2048){res.writeHead(413).end();return;}}
             if(!u.pathname.endsWith('/check')&&runnerService.ready){
               // No spawn record exists at this point. Authentication and AI setup precede mutation.
               await runnerService.projects(req.headers.authorization);
@@ -417,7 +417,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
       let resumeUnconfirmed=false;
       if((sessionRead||changingSession)&&runnerWorkspace&&runnerService.reconcileResume){
         resumeUnconfirmed=!await runnerService.reconcileResume((sessionRead||changingSession)[1],req.headers.authorization);
-        if(resumeUnconfirmed&&changingSession){res.writeHead(409,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:true,reason:'RESUME_UNCONFIRMED',error:'재개 결과를 아직 확인하지 못했습니다. 상태만 다시 조회하며 재개 요청은 반복하지 않습니다.'}));return;}
+        if(resumeUnconfirmed&&changingSession){res.writeHead(409,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:true,reason:'RESUME_UNCONFIRMED',error:'앞선 재개·종료 결과를 아직 확인하지 못했습니다. 상태만 다시 조회하며 요청은 반복하지 않습니다.'}));return;}
       }
       if(changingSession){
         mutationId=changingSession[1];
@@ -542,17 +542,17 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
         const key=id+':'+input.requestId;
         // A repeated request never acquires a fresh execution, even after an acknowledgement was lost.
         if(archives.has(key)){reply(409,false);return;}
-        if(settingLocks.has(id)||archives.size>=500){reply(409,true);return;}
+        if(settingLocks.has(id)){reply(409,true);return;}
         let forwarded=false;
         try{
           const perform=async()=>{
-            const check=await fetch(new URL(`/api/sessions/${id}`,target),{headers,signal:AbortSignal.timeout(15000),redirect:'error'});
+            // A failed check means nothing was sent: answer here so the Runner is not marked unconfirmed.
+            let check,state;try{check=await fetch(new URL(`/api/sessions/${id}`,target),{headers,signal:AbortSignal.timeout(15000),redirect:'error'});if(check.ok)state=(await check.json()).session;}catch{reply(502,true);return;}
             if(!check.ok){reply(check.status,true);return;}
-            const state=(await check.json()).session;
             if(state?.active!==true||state.thinking!==false||state.agentState?.controlledByUser!==false||Object.keys(state.agentState?.requests??{}).length||state.metadataVersion!==expected.metadataVersion||state.agentStateVersion!==expected.agentStateVersion){reply(409,true);return;}
             archives.add(key);forwarded=true;
-            // Finish the owned mutation even when the browser disconnects.
-            const result=await fetch(new URL(`/api/sessions/${id}/archive`,target),{method:'POST',headers,body:'{}',signal:AbortSignal.timeout(15000),redirect:'error'});
+            // Finish the owned mutation even when the browser disconnects. HAPI may take 90 s plus a 30 s RPC.
+            const result=await fetch(new URL(`/api/sessions/${id}/archive`,target),{method:'POST',headers,body:'{}',signal:AbortSignal.timeout(130000),redirect:'error'});
             if(!result.ok||(await result.json()).ok!==true)throw Error('Archive outcome unknown');
             res.setHeader('Content-Type','application/json');res.end('{"ok":true}');
           };
@@ -593,6 +593,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
         return;
       }
       const permission=/^\/api\/sessions\/([^/]+)\/permissions\/((?:[A-Za-z0-9_:-]|%(?![2][FfEe]|00)[0-9A-Fa-f]{2})+)\/(approve|deny)$/.exec(u.pathname);
+      let decisionKey=null;
       if(permission){
         const reject=(status,error)=>res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:true,error}));
         const payload=JSON.parse(body.toString());
@@ -608,8 +609,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
         if(question&&(!requestQuestions(session.metadata?.flavor,request)||payload.scope&&payload.scope!=='once')){reject(400,'Unsupported question');return;}
         if(!question&&payload.answers!==undefined){reject(400,'Unexpected answers');return;}
         let decision;try{decision=question&&action==='approve'?questionDecision(session.metadata?.flavor,request,payload.answers):permissionDecision(session.metadata?.flavor,request,action,payload.scope??'once');}catch(error){reject(400,error.message);return;}
-        if(decisions.size>=500){reject(503,'승인 처리 한도에 도달했습니다.');return;}
-        decisions.add(key); // Do not replay even if the upstream acknowledgement is lost.
+        decisionKey=key;decisions.add(key); // Do not replay even if the upstream acknowledgement is lost.
         body=JSON.stringify(decision);
       }
       if(req.method==='GET'&&/\/api\/sessions\/[^/]+\/(file|file-link|directory|files)$/.test(u.pathname)&&(handoffTarget||(runnerWorkspace&&runnerService.target))){
@@ -675,6 +675,8 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
       let r;
       try{r=runnerWorkspace&&runnerService.runSessionMutation&&req.method==='POST'&&u.pathname.endsWith('/resume')?await runnerService.runSessionMutation(forward,{resume:resumeSource}):await forward();}
       catch(error){res.writeHead(error.status===409?409:502,{'Content-Type':'application/json'}).end(JSON.stringify(error.reason==='ACCOUNT_MISMATCH'?{rejected:true,reason:error.reason,error:error.message}:error.status===409?{rejected:true,reason:'RUNNER_OFFLINE',error:'실행 환경이 꺼져 있습니다. 컴퓨터 설정에서 실행 환경을 시작한 뒤 같은 세션을 재개해 주세요.'}:{error:'응답을 확인하지 못했습니다. 다시 보내기 전에 상태를 조회해 주세요.'}));return;}
+      // HAPI answers these before the engine receives a decision, so the user may decide the request again.
+      if(decisionKey&&[400,404,409].includes(r.status)){await r.body?.cancel();decisions.delete(decisionKey);res.writeHead(r.status,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:true,error:'요청이 이미 처리됐거나 바뀌었습니다. 새 내용을 확인해 주세요.'}));return;}
       if(sessionRead&&r.ok&&resumeUnconfirmed){const data=await r.json();res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({...data,session:{...data.session,resumeUnconfirmed:true}}));return;}
       if(req.method==='GET'&&u.pathname.endsWith('/git-status')){
         res.writeHead(r.status,{'Content-Type':'application/json','Cache-Control':'no-store'});

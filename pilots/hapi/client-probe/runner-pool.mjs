@@ -94,8 +94,9 @@ export function createRunnerPool(config,{createUnit=cfg=>createRunnerSetup(cfg),
   async codexImport(auth,input,action){return (action==='list'?primary:await forRow(input?.project,'codex',{create:action!=='check'})).codexImport(auth,input,action);},
   async claudeImportHistory(auth,id,before){return (await bySession(id)).claudeImportHistory(auth,id,before);},
   async openSessionTerminal(auth,input){return use(await bySession(input?.id)).openSessionTerminal(auth,input);},
-  async reconcileResume(id,auth){return use(await bySession(id)).reconcileResume(id,auth);},
-  async runSessionMutation(fn,{resume,session}={}){return use(resume?await byMachine(resume.metadata?.machineId):session?await bySession(session):primary).runSessionMutation(fn,{resume});},
+  // Pending results live in memory, so only Runners already opened can have one. A status read is not a use.
+  async reconcileResume(id,auth){for(const u of [primary,...units.values()])if(!await u.reconcileResume(id,auth))return false;return true;},
+  async runSessionMutation(fn,{resume,session}={}){return use(resume?await byMachine(resume.metadata?.machineId):session?await bySession(session):primary).runSessionMutation(fn,{resume,session});},
   sweepIdle,
   // A new CLI connection applies to every Runner: dedicated ones stop first (refused while their sessions run).
   async accountProfile(auth,input){

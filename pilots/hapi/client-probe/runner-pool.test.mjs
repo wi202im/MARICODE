@@ -12,7 +12,7 @@ function fixture(t,{placement='ready',sessions={}}={}){
   status:async()=>({phase:'running',workspaceAvailable:true,unit:name}),
   workspace:async()=>Object.entries(sessions).filter(([,m])=>m===u.machineId).map(([id])=>({id})),
   navigation:async()=>({sessions:{},removed:[]}),
-  close:async()=>calls.push([name,'close']),runSessionMutation:async fn=>{calls.push([name,'mutation']);return fn();},
+  close:async()=>calls.push([name,'close']),runSessionMutation:async(fn,options)=>{calls.push([name,'mutation']);u.mutation=options;return fn();},
   reconcileResume:async()=>{calls.push([name,'reconcile']);return true;},
   projects:async()=>[],stop:async()=>calls.push([name,'stop'])};
   if(name!=='primary')made.push(u);return u;};
@@ -41,7 +41,7 @@ test('session calls follow the Runner that owns the session, and lists merge eve
  const pool=createRunnerPool(config,{createUnit:f.unit,sessionMachine:async id=>sessions[id]??null,resolvePath:async k=>'/x/'+k});
  await pool.ready('Bearer x','p3','claude');sessions.s2=f.made[0].machineId;
  assert.deepEqual((await pool.workspace('Bearer x')).map(s=>s.id).sort(),['s1','s2']);
- await pool.runSessionMutation(async()=>{},{session:'s2'});assert.deepEqual(f.calls.at(-1),['dedicated','mutation']);
+ await pool.runSessionMutation(async()=>{},{session:'s2'});assert.deepEqual(f.calls.at(-1),['dedicated','mutation']);assert.equal(f.made[0].mutation.session,'s2');
  await pool.runSessionMutation(async()=>{},{resume:{id:'s1',metadata:{machineId:'m-primary'}}});assert.deepEqual(f.calls.at(-1),['primary','mutation']);
  await pool.reconcileResume('s2','Bearer x');assert.deepEqual(f.calls.at(-1),['dedicated','reconcile']);
  assert.equal((await pool.status({session:'s2'})).unit,'dedicated');assert.equal((await pool.status('p3')).unit,'dedicated');assert.equal((await pool.status()).unit,'primary');
@@ -69,6 +69,15 @@ test('an idle dedicated Runner stops after the idle time; a refused stop is retr
  assert.equal(f.calls.filter(c=>c[0]==='primary'&&c[1]==='stop').length,0);
  await pool.ready('Bearer x','p3','claude');clock=900000;await pool.sweepIdle();assert.equal(stops(),1);
  clock=1260000;await pool.sweepIdle();assert.equal(stops(),2);
+});
+
+test('status reads neither look the session up nor keep an idle dedicated Runner alive',async t=>{
+ const d=await dir(t),f=fixture(t,{placement:'busy'});let clock=0,lookups=0;
+ const pool=createRunnerPool({directory:join(d,'runner'),projectsPath:join(d,'projects.json')},{createUnit:f.unit,sessionMachine:async()=>{lookups++;return f.made[0].machineId;},resolvePath:async k=>'/x/'+k,now:()=>clock,idleMs:600000,sweepMs:0});
+ await pool.ready('Bearer x','p3','claude');
+ clock=599999;assert.equal(await pool.reconcileResume('s2','Bearer x'),true);assert.equal(lookups,0);
+ clock=600000;await pool.sweepIdle();assert.equal(f.calls.filter(c=>c[1]==='stop').length,1);
+ f.made[0].reconcileResume=async()=>false;assert.equal(await pool.reconcileResume('s2','Bearer x'),false);
 });
 
 test('resume preparation follows the session owner even when its folder is assigned elsewhere',async t=>{

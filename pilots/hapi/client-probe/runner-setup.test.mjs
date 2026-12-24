@@ -34,6 +34,24 @@ test('lost resume acknowledgement recovers only the exact active native session 
  await access(join(c.directory,'session-operation.json'));await writeFile(join(c.directory,'runner-stopped.json'),'{}');
  assert.equal((await createRunnerSetup(c,{connection:async()=>true}).status()).phase,'unknown');
 });
+test('an unconfirmed archive is settled by reading the session, never by sending it again',async t=>{
+ const {createServer}=await import('node:http'),{prepareRunner}=await import('./machine-setup.mjs');
+ const root=await mkdtemp(join(tmpdir(),'maricode-archive-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ const c={directory:join(root,'runner'),accountConfig:join(root,'accounts'),binary:'/bin/echo',tokenFile:join(root,'token')};
+ await writeFile(join(root,'env'),'{"PATH":"/usr/bin:/bin"}');await writeFile(c.accountConfig,JSON.stringify({cwd:root,environment:join(root,'env'),binaries:{}}));await writeFile(c.tokenFile,'synthetic');
+ const id='10000000-0000-4000-8000-000000000001';let clock=0,active=true,machineId='own',writes=0;
+ const hub=createServer((req,res)=>{res.setHeader('Content-Type','application/json');if(req.url==='/api/auth')return res.end('{"token":"synthetic"}');if(req.url==='/api/sessions')return res.end('{"sessions":[]}');res.end(JSON.stringify({session:{id,active,metadata:{machineId,path:root,flavor:'codex'}}}));});
+ await new Promise(r=>hub.listen(0,'127.0.0.1',r));t.after(()=>{hub.closeAllConnections();hub.close();});c.hubUrl=`http://127.0.0.1:${hub.address().port}`;
+ const api=createRunnerSetup(c,{prepare:prepareRunner,connection:async()=>true,now:()=>clock,launch:async({prepared})=>{await mkdir(join(prepared,'runner-home'));await writeFile(join(prepared,'runner-home/settings.json'),'{"machineId":"own"}');return {running:true};}});
+ await api.prepare();await api.start();
+ const lose=()=>assert.rejects(api.runSessionMutation(async()=>{writes++;throw Error('response lost');},{session:id})),settle=()=>api.reconcileResume(id,'Bearer synthetic');
+ await lose();assert.equal((await api.status()).phase,'unknown');
+ // Ended: released after the same settle window as a resume, and only for this Runner's own session.
+ active=false;assert.equal(await settle(),false);clock=15000;machineId='other';assert.equal(await settle(),false);machineId='own';
+ assert.equal(await settle(),true);assert.equal((await api.status()).phase,'running');await assert.rejects(access(join(c.directory,'session-operation.json')));
+ // Still running: HAPI may keep ending it for up to two minutes, so only later is it known not to have ended.
+ active=true;await lose();clock+=119999;assert.equal(await settle(),false);clock+=1;assert.equal(await settle(),true);assert.equal((await api.status()).phase,'running');assert.equal(writes,2);
+});
 test('prepare/start are explicit, duplicate start blocked and restart cannot re-adopt unknown child',async t=>{
  const root=await mkdtemp(join(tmpdir(),'merry-runner-ui-'));t.after(()=>rm(root,{recursive:true,force:true}));const directory=join(root,'snapshot'),tokenFile=join(root,'token');await writeFile(tokenFile,'synthetic');
  let starts=0;const c={directory,accountConfig:join(root,'fixture'),binary:'/bin/echo',hubUrl:'http://127.0.0.1:1',tokenFile};
