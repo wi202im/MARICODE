@@ -19,11 +19,11 @@ test('setting changes reject stale state, mixed changes, unsupported values and 
  assert.throws(()=>settingChange({...session,agentState:{requests:{a:{}}}},catalog,input));
  assert.deepEqual(settingChange({...session,metadata:{flavor:'claude'},effort:'high'},null,input),{route:'effort',body:{effort:'low'}});
 });
-test('Claude 0.33.3 presets include haiku and preserve a legacy current selection without offering other legacy aliases',()=>{
+test('Claude fallback presets include haiku and preserve a legacy current selection without offering other legacy aliases',()=>{
  const c={...session,metadata:{flavor:'claude'},model:'opus[1m]'};
  const values=settingsView(c).models.map(o=>o.value);
  assert.ok(values.includes('haiku'));assert.ok(values.includes('opus[1m]'));assert.ok(!values.includes('sonnet[1m]'));
- assert.match(settingsView(c).source,/0\.33\.3/);
+ assert.match(settingsView(c).source,/기본 목록/);
 });
 
 test('access modes are provider specific and require the current provider and permission snapshot',()=>{

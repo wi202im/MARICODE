@@ -15,7 +15,7 @@ export function createQuitFlow({list,read,archive,finish,wait=ms=>new Promise(r=
    if(rows.length!==approved.sessions.length||rows.some(s=>!idle(s)||!approved.sessions.some(p=>archiveMatches(p,s.id,s))))throw Error('확인하는 동안 세션 상태가 바뀌었습니다. 다시 확인해 주세요.');
    for(const p of approved.sessions){
     const state=await read(p.id);if(!idle(state)||!archiveMatches(p,p.id,state))throw Error('세션 상태가 바뀌어 종료를 중단했습니다.');
-    uncertain=true;await archive(p.id,{requestId:crypto.randomUUID(),expected:p.expected});
+    uncertain=true;try{await archive(p.id,{requestId:crypto.randomUUID(),expected:p.expected});}catch(e){if(e.rejected===true)uncertain=false;throw e;}
     let ended=false;for(let i=0;i<20;i++){const s=await read(p.id);if(s.active===false){ended=true;break;}await wait(500);}
     if(!ended)throw Error('종료 요청 후 실행 종료를 확인하지 못했습니다. 상태를 확인해 주세요.');uncertain=false;
    }

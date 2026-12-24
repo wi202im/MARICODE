@@ -1,5 +1,5 @@
 import {engines,geminiChoices} from './engines.mjs';
-// HAPI v0.33.3 shared/src/models.ts fallback presets, not a live account catalog.
+// HAPI v0.37.2 shared/src/models.ts fallback presets, not a live account catalog.
 const claudeModels=['opus','fable','sonnet','haiku'];
 const claudeEfforts=['low','medium','high','xhigh','max'];
 const permissionOptions={
@@ -42,7 +42,7 @@ export function settingsView(session,catalog){
  if(flavor==='codex')extras.push({field:'collaborationMode',label:'협업 방식',current:session?.collaborationMode==='plan'?'plan':'default',options:[{value:'default',label:'기본'},{value:'plan',label:'계획 먼저'}]});
  // Codex reports its models only from a running session (HAPI answers 409 for an ended one): say why the list is empty.
  const modelList=flavor!=='codex'||catalog?.success&&Array.isArray(catalog.models)?'ok':session?.active===true?'unavailable':'inactive';
- return {flavor,current,editable,models,efforts,extras,modelList,permissionModes:(permissionOptions[flavor]??[]).map(([value,label,description])=>({value,label,description})),source:flavor==='claude'?(listed?.length?'실행 컴퓨터의 Claude가 알려준 모델 목록 · 선택한 모델의 추론 수준':'기본 목록(0.33.3 기준) · 계정에 따라 쓸 수 없는 모델이 있을 수 있습니다'):'실행 에이전트의 모델 목록 · 선택한 모델의 추론 수준',scope:'이 세션의 다음 요청부터 사용합니다. 자동 값은 실제 모델·추론 수준을 확정하지 않습니다.'};
+ return {flavor,current,editable,models,efforts,extras,modelList,permissionModes:(permissionOptions[flavor]??[]).map(([value,label,description])=>({value,label,description})),source:flavor==='claude'?(listed?.length?'실행 컴퓨터의 Claude가 알려준 모델 목록 · 선택한 모델의 추론 수준':'기본 목록 · 계정에 따라 쓸 수 없는 모델이 있을 수 있습니다'):'실행 에이전트의 모델 목록 · 선택한 모델의 추론 수준',scope:'이 세션의 다음 요청부터 사용합니다. 자동 값은 실제 모델·추론 수준을 확정하지 않습니다.'};
 }
 export function settingChange(session,catalog,input){
  const v=settingsView(session,catalog);

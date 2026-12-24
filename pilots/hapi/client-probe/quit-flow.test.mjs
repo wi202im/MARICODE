@@ -19,3 +19,8 @@ test('lost archive response is not replayed, including a new review',async()=>{
  const flow=createQuitFlow({list:async()=>['a'],read:async()=>state,archive:async()=>{posts++;throw Error('lost');},finish:()=>done++});
  const plan=await flow.review();await assert.rejects(flow.confirm(plan));await assert.rejects(flow.confirm(plan));await assert.rejects(flow.review());assert.equal(posts,1);assert.equal(done,0);
 });
+test('an archive the server refused before sending can be reviewed again',async()=>{
+ const state=session('a');let posts=0,done=0;
+ const flow=createQuitFlow({list:async()=>['a'],read:async()=>state,archive:async()=>{if(!posts++)throw Object.assign(Error('refused'),{rejected:true});state.active=false;},finish:()=>done++});
+ await assert.rejects(flow.confirm(await flow.review()));assert.equal(done,0);await flow.confirm(await flow.review());assert.equal(posts,2);assert.equal(done,1);
+});

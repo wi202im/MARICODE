@@ -37,6 +37,8 @@ export function createActions({post,save,pending=null,now=Date.now}) {
     reconcile(messages,active,resumeUnconfirmed=false){
       // The server releases a resume that never became active; mirror it only when no request is in flight.
       if(pending?.kind==='resume'&&active===false&&!resumeUnconfirmed&&!locked&&Number.isFinite(pending.at)&&now()-pending.at>=20000){pending=null;save(null);return 'resume-not-started';}
+      // Longer than the request (130 s) plus the server's own two-minute settle window.
+      if(pending?.kind==='archive'&&active===true&&!resumeUnconfirmed&&!locked&&Number.isFinite(pending.at)&&now()-pending.at>=300000){pending=null;save(null);return 'archive-not-done';}
       if(pending?.kind==='send'&&messages.some(m=>m.localId===pending.id)||pending?.kind==='resume'&&active&&!resumeUnconfirmed||pending?.kind==='archive'&&active===false){pending=null;save(null);}
     },
     async send(text,attachments=[]){return execute('send',text,attachments);},

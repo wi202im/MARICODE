@@ -139,6 +139,13 @@ test('attachment retries keep exact payload and reject a changed attachment',asy
  await assert.rejects(actions.retry('',[{...file,path:'/other'}]));assert.equal(sent.length,1);
  await assert.rejects(actions.retry('',[file]));assert.equal(sent.at(-1).body.localId,sent[0].body.localId);assert.deepEqual(sent.at(-1).body.attachments,[file]);
 });
+test('an unconfirmed end is released only long after the server could still be ending it, never resent',async()=>{
+ let clock=0,posts=0;const actions=createActions({post:async()=>{posts++;throw Error('lost');},save:()=>{},now:()=>clock});
+ await assert.rejects(actions.archive({}));
+ clock=299999;assert.equal(actions.reconcile([],true),undefined);assert.equal(actions.pending.kind,'archive');
+ clock=300000;assert.equal(actions.reconcile([],true,true),undefined);assert.equal(actions.pending.kind,'archive');
+ assert.equal(actions.reconcile([],true),'archive-not-done');assert.equal(actions.pending,null);assert.equal(posts,1);
+});
 test('a resume the server no longer tracks and that stayed inactive is released after a settle window, never resent', async()=>{
   let clock=0,posts=0;const actions=createActions({post:async()=>{posts++;throw new Error('lost');},save:()=>{},now:()=>clock});
   await assert.rejects(actions.resume());

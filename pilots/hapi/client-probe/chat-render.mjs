@@ -5,7 +5,7 @@ import {formatSize,sentPreview} from './attachments.mjs';
 import {limitText} from './usage-limits.mjs';
 const node=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
 const readable=v=>typeof v==='string'?v:JSON.stringify(v??null,null,2);
-const rendered=new WeakMap();
+const rendered=new WeakMap(),rowNodes=new WeakMap();
 export function renderEdit(input){
  const value=editPreview(input);if(!value)return null;
  const box=node('div','edit-preview');
@@ -44,7 +44,14 @@ export function renderConversation(container,messages,{engine,session,onFork,que
  // Activity groups open on their own while a step runs and close when done, unless the person toggled them.
  const manual=new Map([...container.querySelectorAll('details.activity-group[data-manual]')].map(e=>[e.dataset.key,e.open]));
  const rel=(text,root)=>root&&text.startsWith(root+'/')?text.slice(root.length+1):text;
+ // Rows that look the same keep their element, so a new message neither rebuilds a long conversation nor drops a text selection.
+ const before=rowNodes.get(container)??new Map(),after=new Map(),base=JSON.stringify([session?.id,engine,session?.metadata?.path]);
  const nodes=chatTimeline(messages).map(row=>{
+  const look=base+JSON.stringify([row,row.view?.role==='user'?[!!onFork,armedFork===row.localId,queued?.ids?.has(row.key),queued?.busy?.has(row.key),!!queued?.steer,!!queued?.onInterrupt,!!queued?.stopping]:0,row.attachments?.map(a=>!!sentPreview(a))]);
+  const element=before.get(look)?.shift()??build(row);after.set(look,[...(after.get(look)??[]),element]);return element;
+ });
+ rowNodes.set(container,after);
+ function build(row){
   if(row.kind==='command'){const box=node('section','cli-output'+(row.error?' error':''));box.append(node('small','',row.error?'Claude Code 명령 오류':'Claude Code 명령 결과'),node('pre','',row.text),copyButton(row.text,'명령 결과 복사'));return box;}
   if(row.kind==='duration')return node('p','turn-duration',row.text);
   if(row.kind==='limit'){const e=row.limit,p=node('p','session-notice usage-limit'+(e.state==='reached'?' error':''),limitText(e));p.title='Claude가 보고한 구독 사용량 한도 알림입니다. 시각은 이 기기 기준으로 표시합니다.';return p;}
@@ -84,8 +91,10 @@ export function renderConversation(container,messages,{engine,session,onFork,que
    if(queued.steer){const steer=node('button','','지금 반영');steer.type='button';steer.title='진행 중인 작업에 바로 전달합니다. 실행 중인 도구가 있으면 끝난 뒤 반영됩니다.';steer.disabled=busy;steer.onclick=()=>queued.onSteer(row.key);bar.append(steer);}
    if(queued.onInterrupt){const now=node('button','','중지하고 바로 보내기');now.type='button';now.title='지금 작업을 멈추고 이 메시지를 바로 보냅니다. 이미 바뀐 파일은 되돌리지 않습니다.';now.disabled=busy||queued.stopping;now.onclick=queued.onInterrupt;bar.append(now);}el.append(bar);}
   return el;
- });
+ }
  const done=Object.values(session?.agentState?.completedRequests??{}).sort((a,b)=>(a.completedAt??0)-(b.completedAt??0)).slice(-3);
  if(done.length){const receipt=node('details','approval-receipts');receipt.append(node('summary','',`최근 확인 내역 ${done.length}건`));for(const r of done)receipt.append(node('p','',`${r.status==='denied'?'거절':r.status==='canceled'?'취소':r.status==='resolved'?'답변 처리':'허용'} · ${r.tool}${r.decision==='approved_for_session'||r.allowTools?.length?' · 세션 범위':''}`));nodes.push(receipt);}
- container.replaceChildren(...nodes);
+ // Removing first keeps the remaining rows in place instead of moving each one past the removed ones.
+ const keep=new Set(nodes);for(const e of [...container.childNodes])if(!keep.has(e))e.remove();
+ let at=container.firstChild;for(const n of nodes)if(n===at)at=at.nextSibling;else container.insertBefore(n,at);
 }

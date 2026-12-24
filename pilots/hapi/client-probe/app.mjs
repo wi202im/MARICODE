@@ -79,9 +79,14 @@ function renderHistorySummary(){
 function storedPending(){try{return JSON.parse(sessionStorage.getItem(pendingKey()));}catch{return null;}}
 // The reason first in plain words; the status code stays for support.
 const requestFailure=status=>({401:'로그인이 필요합니다',403:'이 화면에서 할 수 없는 요청입니다',404:'대상을 찾지 못했습니다',409:'지금 상태에서는 할 수 없습니다',413:'보낼 내용이 너무 큽니다',429:'요청이 많습니다'})[status]??(status>=500?'서버가 응답하지 못했습니다':'요청을 처리하지 못했습니다');
+// The server may legitimately work longer on these; giving up earlier would report a running request as unknown.
+const slowRequest=/^\/api\/(tasks|claude-import|codex-import|account-profiles|branch-pull)\b|\/(archive|resume|settings|handoff(\/check)?)$/;
+const requestTimeout=(path,method)=>path.endsWith('/upload')?65000:path.includes('/command-cards')||path.startsWith('/api/branch-remote')?120000:method==='POST'&&slowRequest.test(path)?140000:15000;
 async function api(path,{method='GET',body,signal}={}){
   const usedToken=token;
-  const r=await fetch(path,{method,headers:{'X-Merry-Protocol':'1',...(token?{Authorization:`Bearer ${token}`} : {}),...(deviceServerId?{'X-Merry-Server-Id':deviceServerId}:{}),...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,signal:signal??AbortSignal.timeout(path.endsWith('/upload')?65000:path==='/api/tasks'||path==='/api/claude-import'||path.endsWith('/resume')||path.includes('/command-cards')?120000:15000)});
+  let r;try{r=await fetch(path,{method,headers:{'X-Merry-Protocol':'1',...(token?{Authorization:`Bearer ${token}`} : {}),...(deviceServerId?{'X-Merry-Server-Id':deviceServerId}:{}),...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,signal:signal??AbortSignal.timeout(requestTimeout(path,method))});}
+  // No status: connection recovery still treats it as unavailable, and it is never marked as rejected.
+  catch(error){throw Error(error?.name==='TimeoutError'?'서버 응답이 늦어 결과를 확인하지 못했습니다.':'서버에 연결하지 못했습니다. 네트워크와 서버 상태를 확인해 주세요.',{cause:error});}
   if(r.status===426)throw Object.assign(Error('서버와 화면 버전이 맞지 않습니다. 입력 내용을 보관한 뒤 새로고침해 주세요. 이 요청은 실행되지 않았습니다.'),{status:426,rejected:true});
   if(r.status===401&&path!=='/api/pair'){if(usedToken&&usedToken===token)clearLogin('로그인이 만료됐습니다. 다시 연결해 주세요.','expired');throw Object.assign(Error('로그인 정보를 확인하고 다시 연결해 주세요.'),{status:401,rejected:path.endsWith('/upload')});}
   if(!r.ok){const error=Object.assign(Error(`${requestFailure(r.status)} (오류 ${r.status}). 상태를 다시 확인해 주세요.`),{status:r.status});if(path.endsWith('/upload')||path==='/api/session-terminal'||path.startsWith('/api/tasks')||path.startsWith('/api/claude-import')||path.startsWith('/api/codex-import')||path==='/api/account-profiles'||path==='/api/pair'||path.includes('/permissions/')||/\/(file|directory|resume)$/.test(path.split('?')[0])||path==='/api/navigation'||path.startsWith('/api/branch')||path.endsWith('/settings')||path.endsWith('/archive')||path.endsWith('/file-save')){try{const detail=await r.json();error.rejected=detail.rejected===true;error.reason=detail.reason;if((error.rejected||detail.reason==='RUNNER_SETUP')&&typeof detail.error==='string')error.message=detail.error;}catch{}}throw error;}
@@ -153,7 +158,7 @@ function render(){
   $('archive').hidden=!session?.active;
   $('archive').disabled=!!session?.resumeUnconfirmed||busy||!connected||session?.thinking||session?.agentState?.controlledByUser!==false||waiting>0||!!actions?.pending||!!permissionActions?.pending||!!settingsPending();
   if(actions?.pending?.kind==='archive')$('session-state').textContent='세션이 종료됐는지 확인하지 못했습니다. ⋯ 메뉴의 ‘상태 다시 확인’을 눌러 주세요.';
-  if(session?.resumeUnconfirmed||actions?.pending?.kind==='resume')$('session-state').textContent=busy?'실행 환경을 준비하고 같은 세션을 다시 열고 있습니다…':'대화가 다시 시작됐는지 확인하지 못했습니다. ⋯ 메뉴의 ‘상태 다시 확인’을 눌러 주세요.';
+  if(session?.resumeUnconfirmed||actions?.pending?.kind==='resume')$('session-state').textContent=session?.resumeUnconfirmed&&session.active&&actions?.pending?.kind!=='resume'?'앞선 재개·종료 결과를 확인하고 있습니다. 확인되면 자동으로 다시 쓸 수 있습니다.':busy?'실행 환경을 준비하고 같은 세션을 다시 열고 있습니다…':'대화가 다시 시작됐는지 확인하지 못했습니다. ⋯ 메뉴의 ‘상태 다시 확인’을 눌러 주세요.';
   if(workspaceLayout){
     const chrome=workspaceChrome({session,connected,history,loadingHistory,messageCount:messages.length,pendingKind:session?.resumeUnconfirmed?'resume':actions?.pending?.kind});
     $('composer-activity').hidden=!chrome.activity||connected&&session?.active&&(waiting>0||session.thinking&&!session.resumeUnconfirmed&&!actions?.pending);
@@ -275,12 +280,21 @@ async function refresh(){
   const previousPending=actions.pending,released=actions.reconcile(messages,session.active,session.resumeUnconfirmed);
   permissionActions?.reconcile(session?.agentState?.requests??{});
   if(released==='resume-not-started')notice('재개가 시작되지 않았습니다. AI 연결·로그인 상태와 원래 기록을 확인한 뒤 메시지를 다시 보내 주세요. 자동으로 다시 시도하지 않습니다.');
+  else if(released==='archive-not-done')notice('세션이 종료되지 않았습니다. 계속 사용하거나 다시 종료해 주세요. 자동으로 다시 시도하지 않습니다.');
   else if(actions.pending)notice('앞서 보낸 메시지가 전달됐는지 확인하고 있습니다.');
   else if(previousPending)briefNotice(previousPending.kind==='resume'?'같은 세션을 다시 열었습니다. 대화를 이어가세요.':previousPending.kind==='archive'?'실행을 종료했습니다. 대화 기록과 파일은 보존됩니다.':'메시지가 전달됐습니다.');
   else if(historyReset)notice('이력이 변경되거나 연결 공백이 있어 최근 이력부터 다시 불러왔습니다.',{fade:true});
   render();if(workspaceLayout)loadGit();return true;
 }
 function scheduleRefresh(){if(refreshTimer)return;refreshTimer=setTimeout(()=>{refreshTimer=null;refresh().catch(e=>notice(e.message));},300);}
+// The live connection retries on its own, so it starts even when this first read fails.
+async function openStream(mine){
+  let failure=null;try{await refresh();}catch(error){failure=error;}
+  if(mine===epoch)stream(mine);
+  if(failure)throw failure;
+}
+// The stream starts without being awaited; an action right after opening a conversation waits for it here.
+async function untilConnected(mine=epoch){const start=Date.now();while(mine===epoch&&!connected&&Date.now()-start<4000)await new Promise(r=>setTimeout(r,50));return mine===epoch&&connected;}
 async function stream(authEpoch){
   while(token&&!paused&&authEpoch===epoch){
     const controller=streamController=new AbortController();let watchdog,blocked=false;
@@ -292,7 +306,9 @@ async function stream(authEpoch){
       if(r.status===401&&authEpoch===epoch){clearLogin('로그인이 만료됐습니다. 다시 연결해 주세요.','expired');return;}
       if(!r.ok||!r.body)throw Object.assign(Error('실시간 연결 실패'),{status:r.status});
       if(authEpoch!==epoch)return;
-      if(!await refresh()||authEpoch!==epoch)return;connected=true;showConnection('live');if($('notice').textContent==='연결이 끊겼습니다. 재연결 후 서버 상태와 이력을 다시 확인합니다.')notice('다시 연결했습니다. 서버 상태와 대화 이력을 확인했습니다.',{fade:true});render();touch();
+      // false also means a newer refresh overtook this one; the stream must still go live.
+      while(!await refresh())if(authEpoch!==epoch||!token||!actions)return;
+      if(authEpoch!==epoch)return;connected=true;showConnection('live');if($('notice').textContent==='연결이 끊겼습니다. 재연결 후 서버 상태와 이력을 다시 확인합니다.')notice('다시 연결했습니다. 서버 상태와 대화 이력을 확인했습니다.',{fade:true});render();touch();
       const decode=new TextDecoder();const parse=createSSEDecoder(event=>{
         if(authEpoch!==epoch)return;
         if(event.sessionId&&event.sessionId!==sessionId)return;
@@ -322,7 +338,7 @@ async function openWorkspace(){
  const last=readWorkspaceSession(sessionStorage,deviceStorage,deviceServerId);
  let restored;try{restored=workspaceSelection(trialSessions,location.hash,last);}catch(error){notice(error.message);throw error;}
  $('login').hidden=true;$('workspace').hidden=false;
- if(restored===sessionId&&actions){$('session-select').value=sessionId;const mine=++epoch;streamController?.abort();await refresh();if(mine===epoch&&token===auth)stream(mine);}else await selectSession(restored);
+ if(restored===sessionId&&actions){$('session-select').value=sessionId;const mine=++epoch;streamController?.abort();await openStream(mine);}else await selectSession(restored);
  if(location.hash)window.history.replaceState(null,'',location.pathname+location.search);
  if(workspaceLayout){await configureTasks(config);refreshCatalog();}workspaceOpened=true;
 }
@@ -371,7 +387,7 @@ async function selectSession(id){
     if(r.sessionId&&r.sessionId!==id)throw Error('재개된 세션 식별자가 바뀌었습니다. 자동 전환하지 않습니다.');
     return r;
   }});
-  const selectedEpoch=epoch;tab(false);render();await refresh();if(selectedEpoch===epoch)stream(selectedEpoch);
+  const selectedEpoch=epoch;tab(false);render();await openStream(selectedEpoch);
   // Opening a conversation means typing next. Touch devices skip it (no surprise keyboard), and focus already in a field stays.
   if(selectedEpoch===epoch&&workspaceLayout&&matchMedia('(pointer:fine)').matches&&!$('prompt').disabled&&!document.activeElement?.closest?.('input,textarea,select,[contenteditable="true"]'))$('prompt').focus({preventScroll:true});
 }
@@ -498,7 +514,7 @@ async function endCurrentSession(ask=true){
   busy=true;render();
   try{
     await refresh();
-    if(mine!==epoch||id!==sessionId||!connected||!session?.active||session.thinking||Object.keys(session.agentState?.requests??{}).length||actions.pending||permissionActions?.pending||settingsPending())return;
+    if(mine!==epoch||id!==sessionId||!connected||!session?.active||session.thinking||Object.keys(session.agentState?.requests??{}).length||actions.pending||permissionActions?.pending||settingsPending()){notice('확인하는 동안 세션 상태가 바뀌어 종료하지 않았습니다.');return false;}
     if(!archiveMatches(approval,sessionId,session))throw Error('확인하는 동안 세션 상태가 바뀌었습니다. 내용을 확인한 뒤 다시 종료해 주세요.');
     const request=actions.archive(approval.expected);render();await request;await refresh();
     notice(session?.active?'종료 요청을 보냈습니다. 상태 다시 확인으로 종료 여부를 확인해 주세요.':'세션 실행을 종료했습니다. 대화 기록은 보존됩니다. 다른 활성 세션도 종료한 뒤 앱을 닫을 수 있습니다.');
@@ -731,7 +747,7 @@ function showTurnAlerts(list){
  for(const a of list){
   const label=trialSessions.find(s=>s.id===a.id)?.label??'대화',item=document.createElement('div'),text=document.createElement('span'),open=document.createElement('button'),close=document.createElement('button');
   item.className='turn-alert '+a.kind;text.textContent=`${alertText[a.kind]} · ${label}`;text.title=text.textContent;open.type=close.type='button';open.textContent='열기';close.append(icon('close'));close.setAttribute('aria-label','알림 닫기');
-  const dismiss=()=>item.remove();open.onclick=()=>{dismiss();selectSession(a.id);};close.onclick=dismiss;setTimeout(dismiss,30000);
+  const dismiss=()=>item.remove();open.onclick=()=>{dismiss();selectSession(a.id).catch(e=>notice(e.message));};close.onclick=dismiss;setTimeout(dismiss,30000);
   item.append(text,open,close);box.append(item);while(box.children.length>4)box.firstElementChild.remove();
  }
  if(document.hidden){unseenAlerts+=list.length;document.title=`(${unseenAlerts}) ${baseTitle}`;}
@@ -944,10 +960,7 @@ const claudeImportPanel=workspaceLayout?createClaudeImportPanel({element:$('clau
   if(!trialSessions.some(s=>s.id===id))throw Error('등록된 대화를 목록에서 찾지 못했습니다.');
   await selectSession(id);$('new-task-panel').hidden=true;workspaceDrawer(false);
   const mine=epoch,manual=`기존 ${name} 기록을 가져왔습니다. 메시지를 보내면 복사한 기록으로 이어갑니다. 이전 대화는 ${where}에서 볼 수 있습니다.`;
-  // selectSession() starts the SSE stream without awaiting it; `connected`
-  // only flips true once that handshake resolves, slightly after this point.
-  const start=Date.now();while(mine===epoch&&!connected&&Date.now()-start<4000)await new Promise(r=>setTimeout(r,50));
-  if(mine===epoch&&connected&&session&&!session.active&&!actions.pending){
+  if(await untilConnected(mine)&&session&&!session.active&&!actions.pending){
    busy=true;render();
    try{
     const request=actions.resume();render();await request;await refresh();
@@ -1025,7 +1038,7 @@ async function inheritDraftDefaults(){
  const recent=recentWorkspaceSession(trialSessions.map(c=>{const s=sessionCards.get(c.id)?.snapshot;return {...c,agent:s?.metadata?.flavor??c.agent,updatedAt:s?.updatedAt??c.updatedAt};}),project?.path);
  draftInherited=null;draftDefaultsLoading=false;
  if(!recent){$('draft-defaults').textContent='';return;}
- draftDefaultsLoading=true;$('task-agent').value=recent.agent;$('draft-defaults').textContent='최근 대화의 '+(recent.agent==='claude'?'Claude':'Codex')+' 설정 사용';renderTaskCreation();
+ draftDefaultsLoading=true;$('task-agent').value=recent.agent;$('draft-defaults').textContent='최근 대화의 '+engineName(recent.agent)+' 설정 사용';renderTaskCreation();
  try{const data=await api('/api/sessions/'+encodeURIComponent(recent.id));if(ticket!==draftDefaultsSerial||owner!==draftProject||auth!==token||$('task-agent').value!==recent.agent)return;const s=data.session;
   if(s?.metadata?.path!==project.path||s.metadata.flavor!==recent.agent)return;
   draftInherited={agent:recent.agent,model:s.model??null,effort:(recent.agent==='codex'?s.modelReasoningEffort:s.effort)??null};
@@ -1339,7 +1352,7 @@ if(workspaceLayout){
   ...(pairingEnabled?[{group:'동작',label:'다른 기기 연결',keywords:'pair qr 연결 코드 원격 remote 기기 주소 https',run:()=>openPairing()}]:[]),
   // Conversations that need the user come first: approval, then finished-unseen, then working.
   ...trialSessions.map(s=>({s,status:rowStatus(sessionPresentation(s,sessionCards.get(s.id)?.snapshot).state,unseenDone.has(s.id)&&s.id!==sessionId)})).sort((a,b)=>paletteRank(a.status)-paletteRank(b.status))
-   .map(({s,status})=>({group:'대화',label:s.displayName??s.label,detail:[s.agent?engineName(s.agent):'',status.label,s.projectLabel].filter(Boolean).join(' · '),run:()=>selectSession(s.id)})),
+   .map(({s,status})=>({group:'대화',label:s.displayName??s.label,detail:[s.agent?engineName(s.agent):'',status.label,s.projectLabel].filter(Boolean).join(' · '),run:()=>selectSession(s.id).catch(e=>notice(e.message))})),
   ...shortcuts.map(([k,l])=>({group:'단축키',label:l,hint:k,keywords:'shortcut 단축키',run:()=>{}}))]});
  // Shortcuts only open existing UI; IME composition and modifier-less keys are left alone.
  document.addEventListener('keydown',e=>{
@@ -1397,9 +1410,9 @@ function openNavigation(target){
  $('navigation-name').focus();
 }
 async function changeNavigation(input){
- if(navigationPending)return;navigationPending=true;for(const b of $('navigation-dialog').querySelectorAll('button,input'))b.disabled=true;$('navigation-status').textContent='변경 중…';
- try{await api('/api/navigation',{method:'POST',body:input});await openWorkspace();closeNavigation();notice(input.action==='rename'?'표시 이름을 변경했습니다.':input.action==='restore'?'목록에 복원했습니다.':input.action==='delete'?'세션 기록을 삭제했습니다. CLI 원본 기록은 남아 있습니다.':'목록에서 정리했습니다. 보기 설정에서 복원할 수 있습니다.',{fade:true});}
- catch(error){const text=error.message+' 응답이 끊긴 경우 목록을 새로고침해 결과부터 확인하세요.';$('navigation-status').textContent=text;if($('navigation-dialog').hidden)notice(text);}
+ if(navigationPending)return false;navigationPending=true;for(const b of $('navigation-dialog').querySelectorAll('button,input'))b.disabled=true;$('navigation-status').textContent='변경 중…';
+ try{await api('/api/navigation',{method:'POST',body:input});await openWorkspace();closeNavigation();notice(input.action==='rename'?'표시 이름을 변경했습니다.':input.action==='restore'?'목록에 복원했습니다.':input.action==='delete'?'세션 기록을 삭제했습니다. CLI 원본 기록은 남아 있습니다.':'목록에서 정리했습니다. 보기 설정에서 복원할 수 있습니다.',{fade:true});return true;}
+ catch(error){const text=error.message+' 응답이 끊긴 경우 목록을 새로고침해 결과부터 확인하세요.';$('navigation-status').textContent=text;if($('navigation-dialog').hidden)notice(text);return false;}
  finally{navigationPending=false;for(const b of $('navigation-dialog').querySelectorAll('button,input'))b.disabled=false;}
 }
 async function restoreNavigation(){
@@ -1425,10 +1438,11 @@ if(workspaceLayout){
  // Session removal: bookmark only (restorable) or also delete the app record. A running session is ended first.
  async function removeTarget(deleteRecord){const t=navigationTarget;if(!t)return;
   if(t.kind==='session'&&t.running){closeNavigation();navigationTarget=null;
-   if(t.id!==sessionId){selectSession(t.id);await refresh();}
+   // Ending acts on the open conversation: stop unless it really is this one (unsaved file edits can keep the old one).
+   if(t.id!==sessionId){try{await selectSession(t.id);}catch(e){notice(e.message);return;}if(t.id!==sessionId)return;}
+   await untilConnected();if(t.id!==sessionId)return;
    if(!await endCurrentSession(false))return;}
-  await changeNavigation({kind:t.kind,id:t.id,action:'remove'});
-  if(deleteRecord)await changeNavigation({kind:'session',id:t.id,action:'delete'});}
+  if(await changeNavigation({kind:t.kind,id:t.id,action:'remove'})&&deleteRecord)await changeNavigation({kind:'session',id:t.id,action:'delete'});}
  $('navigation-confirm-remove').onclick=()=>removeTarget(false);
  $('navigation-confirm-delete').onclick=()=>removeTarget(true);
  $('restore-navigation').onclick=restoreNavigation;
