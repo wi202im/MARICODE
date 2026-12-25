@@ -118,6 +118,8 @@ textarea{font-size:13px}
 .resizing-panels,.resizing-panels *{cursor:col-resize!important;user-select:none!important}
 .resizing-panels .panel-resizer::after{background:var(--focus)}
 body:not(.maricode-desktop) .topbar{background:var(--sidebar)}
+#open-voice{font-size:12px;font-weight:550;padding:6px 9px;color:var(--vscode-textLink-foreground);white-space:nowrap;min-height:34px}
+@media(max-width:760px){#open-voice{min-height:42px}}
 @media(min-width:761px){
  .live-inspector{flex-shrink:0}.sidebar{flex-shrink:0}
 }

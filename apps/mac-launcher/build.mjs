@@ -40,6 +40,10 @@ async function copySources(relative){
  }
 }
 await copySources('pilots/hapi/client-probe');
+for(const name of ['voice-public.pem.txt','voice-channel.txt']){
+ const relative=join('pilots/hapi/client-probe',name);
+ await copyFile(join(root,relative),join(destination,relative));
+}
 await copyFile(join(root,'pilots/hapi/client-probe/LICENSE'),join(destination,'pilots/hapi/client-probe/LICENSE'));
 await copyFile(join(root,'pilots/hapi/client-probe/vendor/LICENSES.txt'),join(destination,'pilots/hapi/client-probe/vendor/LICENSES.txt'));
 await mkdir(join(destination,'apps/mac-launcher'),{recursive:true});

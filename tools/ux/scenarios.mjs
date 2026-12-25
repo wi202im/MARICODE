@@ -7,6 +7,34 @@ async function expectPinnedPrompt(ui){
  if(!visible)throw Error('상단 요약이 보이는 위치에 없음');return {changes:1};
 }
 export const scenarios=[
+ {name:'원격 음성 조작',goal:'모의 한국어 음성으로 목록 조회 후 순서를 참조하고 초안을 확인한다',remote:true,session:ids.claude,steps:[
+  ['휴대폰에서 음성 조작 열기',async ui=>{
+    await ui.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    await ui.wait(400);
+    await ui.evaluate(`window.SpeechRecognition=class{
+      start(){this.onstart();this.onresult({results:[[{transcript:window.utterance}]]});this.onend();}
+      abort(){}
+    };window.utterance='작업 중인 것만 보여줘';true`);
+    await ui.click('#open-voice');
+    await ui.expectVisible('#voice-control .vc-mic');
+  }],
+  ['작업 중인 대화만 표시',async ui=>{
+    await ui.click('.vc-mic');
+    if(!await ui.evaluate("document.querySelectorAll('#voice-control section button').length===2"))throw Error('작업 상태 필터 실패');
+  }],
+  ['두 번째 거 열어',async ui=>{
+    await ui.evaluate("window.utterance='두 번째 거 열어';window.expectedTitle=document.querySelector('#voice-control section button:nth-child(2) strong').textContent;true");
+    await ui.click('.vc-mic');
+    if(!await ui.evaluate("!document.querySelector('#voice-control')&&document.getElementById('title').textContent.includes(expectedTitle)"))throw Error('선택 대상 불일치');
+  }],
+  ['지시 내용을 초안에 넣고 전송은 보류',async ui=>{
+    await ui.evaluate("window.utterance='지시 실패 원인 확인해 줘';true");
+    await ui.click('#open-voice');
+    const before=globalThis.uxHub.hits.length;
+    await ui.click('.vc-mic');
+    if(globalThis.uxHub.hits.slice(before).some(call=>!call.endsWith('/messages/queued-state'))||!await ui.evaluate("document.getElementById('prompt').value==='실패 원인 확인해 줘'"))throw Error('초안 확인 실패');
+  }]
+ ]},
  {name:'공통 레이아웃과 패널 너비 조절',goal:'데스크톱 패널을 조절하고 모바일에서도 같은 제목과 패널 탐색을 유지한다',session:ids.claude,steps:[
   ['양쪽 패널을 열고 왼쪽 경계 드래그',async ui=>{await ui.click('#info-tab');const p=JSON.parse(await ui.evaluate("(()=>{const r=document.querySelector('.panel-resizer-left').getBoundingClientRect();return JSON.stringify({x:r.x+3,y:r.y+100});})()"));await ui.send('Input.dispatchMouseEvent',{type:'mousePressed',x:p.x,y:p.y,button:'left',clickCount:1});await ui.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:p.x+60,y:p.y,button:'left',buttons:1});await ui.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:p.x+60,y:p.y,button:'left',clickCount:1});if(!await ui.evaluate("document.getElementById('sidebar').getBoundingClientRect().width>=310"))throw Error('왼쪽 너비 변경 실패');return {changes:1};}],
   ['보이는 경계선 위와 양옆 3px에서 바로 잡힘',async ui=>{const miss=await ui.evaluate(`(()=>{const out=[];for(const [sel,edge] of [['#sidebar','right'],['#inspector','left']]){const b=document.querySelector(sel).getBoundingClientRect(),x=edge==='right'?b.right:b.left;for(const dx of [-3,0,3])if(!document.elementFromPoint(x+dx,b.top+b.height/2)?.closest('.panel-resizer'))out.push(sel+dx);}return out.join(',');})()`);if(miss)throw Error('못 잡는 위치: '+miss);return {changes:1};}],

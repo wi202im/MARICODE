@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {parseCommand,resolveCommand,pcm16} from './voice-control.mjs';
+
+const rows=[
+  {id:'A',title:'배포',project:'가',state:'승인 필요'},
+  {id:'B',title:'회귀 검사',project:'나',state:'승인 필요'},
+  {id:'C',title:'배포',project:'나',state:'작업 중'}
+];
+test('voice commands use the displayed result order even when refreshed, and reject vanished targets',()=>{
+  const list=resolveCommand(parseCommand('지금 승인 기다리는 거 보여줘'),rows,[],null);
+  assert.deepEqual(list.rows.map(r=>r.id),['A','B']);
+  const next=parseCommand('두 번째 거 결과 보여 줘');
+  assert.deepEqual(resolveCommand(next,[rows[1],rows[0]],list.rows,'C'),{action:'result',id:'B'});
+  assert.throws(()=>resolveCommand(next,[rows[0],rows[2]],list.rows,'C'));
+  assert.throws(()=>resolveCommand(next,rows,[],null));
+  assert.deepEqual(resolveCommand(parseCommand('작업 중인 것만 보여줘'),rows,[],null).rows,[rows[2]]);
+});
+test('ambiguous names show choices, arbitrary actions fail closed and drafting requires content',()=>{
+  assert.equal(resolveCommand(parseCommand('배포 열어'),rows,[],null).rows.length,2);
+  assert.deepEqual(resolveCommand(parseCommand('회귀 검사 열어'),rows,[],null),{action:'open',id:'B'});
+  assert.deepEqual(resolveCommand(parseCommand('지시 로그인 오류 확인해 줘'),rows,[],'A'),
+    {action:'draft',id:'A',text:'로그인 오류 확인해 줘'});
+  for(const text of ['보내','전부 승인','두 번째 거 지워','첫 번째 작업 종료해 줘','알아서 해줘']){
+    assert.throws(()=>resolveCommand(parseCommand(text),rows,rows,'A'));
+  }
+});
+test('review changes against the selected list item, not a different current chat',()=>{
+  assert.deepEqual(resolveCommand(parseCommand('두 번째 거 변경 파일 보여줘'),rows,rows,'A'),{action:'changes',id:'B'});
+  assert.deepEqual(resolveCommand(parseCommand('파일 목록 열어'),rows,rows,'B'),{action:'files',id:'B'});
+  assert.throws(()=>resolveCommand(parseCommand('99번째 대화 결과'),rows,rows,'B'));
+  assert.throws(()=>resolveCommand(parseCommand('스물세 번째 결과 보여줘'),rows,rows,'B'));
+});
+test('voice clips are little-endian PCM16 at bounded amplitude',()=>{
+  const clip=pcm16(new Float32Array([-2,0,1]));
+  assert.deepEqual([...Buffer.from(clip,'base64')],[0,128,0,0,255,127]);
+});

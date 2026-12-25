@@ -5,6 +5,7 @@ import {mkdtemp,mkdir,rm,writeFile,realpath} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {createVoiceUpdates} from '../../pilots/hapi/client-probe/voice-updates.mjs';
 import {createServer} from '../../pilots/hapi/client-probe/server.mjs';
 import {startFakeHub,createProject,ids,sessionList} from './fake-hub.mjs';
 import {launchChrome,openPage} from './browser.mjs';
@@ -26,10 +27,13 @@ const b64=v=>Buffer.from(JSON.stringify(v)).toString('base64url'),fakeJwt=`${b64
 const pairing=globalThis.uxPairing=createPairing({authenticate:async()=>fakeJwt});
 const environmentPath=join(temp,'environment.json');await createEnvironment(environmentPath).save({revision:0,roles:{local:true,server:true,remote:false}});
 const deviceLogins=globalThis.uxDeviceLogins=createDeviceLogins({path:join(temp,'device-logins.json'),authenticate:async()=>`${b64({alg:'none'})}.${b64({exp:Math.floor(Date.now()/1000)+3600,n:Math.random()})}.x`});
-const app=createServer({upstream:hub.url,sessionId:ids.claude,sessions:sessionList,pairing,deviceLogins,environmentPath});await new Promise(r=>app.listen(0,'127.0.0.1',r));
+const origins=[];
+const app=createServer({origins,voiceUpdates:createVoiceUpdates(),upstream:hub.url,sessionId:ids.claude,sessions:sessionList,pairing,deviceLogins,environmentPath});await new Promise(r=>app.listen(0,'127.0.0.1',r));
 const base=`http://127.0.0.1:${app.address().port}`;
 // The Mac app opens the setup page with this key in the fragment (see setup/setup-key.mjs).
 globalThis.uxSetupKey=app.setupKey;
+const remoteBase='http://localhost:'+app.address().port;
+origins.push(remoteBase);
 // Scenarios marked localFiles get a server whose sessions run on this Mac in the fixture project,
 // so file reads/saves go through the local checks. Kept separate: it also changes the project list.
 let localBase=null;
@@ -48,7 +52,7 @@ try{
   if(sc.needs){results.push({name:sc.name,goal:sc.goal,skipped:sc.needs,steps:[],findings:[],logs:[]});process.stdout.write(`- ${sc.name} (건너뜀: ${sc.needs})\n`);continue;}
   const page=await openPage(chrome),record={name:sc.name,goal:sc.goal,steps:[],findings:[],logs:[]};
   try{
-   const start=(sc.runner?await runnerServiceBase():sc.localFiles?await localFilesBase():base)+'/workspace';
+   const start=(sc.remote?remoteBase:sc.runner?await runnerServiceBase():sc.localFiles?await localFilesBase():base)+'/workspace';
    // Each task starts signed out: a device login kept by an earlier task must not leak into the next.
    await page.goto(start);await page.evaluate('localStorage.clear();sessionStorage.clear();true');await page.goto(start);
    if(sc.session!==undefined){

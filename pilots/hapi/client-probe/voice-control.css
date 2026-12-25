@@ -1,0 +1,50 @@
+#voice-control {
+  padding: 0;
+  color: var(--foreground);
+  background: var(--surface0);
+  border: 1px solid var(--border-strong);
+  border-radius: 15px;
+  width: min(480px, calc(100vw - 24px));
+  max-height: min(88dvh, 740px);
+  box-shadow: 0 18px 70px #0005;
+  font-size: 14px;
+}
+#voice-control[open] {display: flex; flex-direction: column;}
+#voice-control::backdrop {background: #080d17a6;}
+#voice-control header, #voice-control footer {padding: 14px 18px; flex: none;}
+#voice-control header {display: flex; align-items: center; justify-content: space-between; padding-block: 8px;}
+#voice-heading {font-size: 16px; color: var(--emphasis); margin: 0;}
+#voice-control button {min-height: 40px; border-radius: 8px;}
+#voice-control .vc-close {font-size: 24px; min-width: 40px;}
+#voice-control .vc-content {overflow-y: auto; padding-inline: 18px; min-height: 60px;}
+#voice-control .vc-scope {font-size: 13px; padding-bottom: 8px; color: var(--muted); overflow-wrap: anywhere;}
+#voice-control section button {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 4px 10px;
+  width: 100%;
+  padding: 12px 6px;
+  text-align: left;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+}
+#voice-control section span {grid-row: span 2; text-align: center; border-radius: 50%; background: var(--surface2); line-height: 28px;}
+#voice-control section strong {white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-weight: 550;}
+#voice-control small {font-size: 12px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere;}
+#voice-control .vc-answer {white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; padding-bottom: 15px;}
+#voice-control footer {border-top: 1px solid var(--border-strong); padding-bottom: max(15px, env(safe-area-inset-bottom));}
+#voice-control .vc-filters, #voice-control form {display: flex; gap: 6px;}
+#voice-control .vc-filters button, #voice-control form button {background: var(--surface2); font-size: 13px;}
+#voice-control .vc-filters button {flex: auto; padding: 4px; white-space: nowrap;}
+#voice-control .vc-status {margin: 12px 0; line-height: 1.5; font-size: 13px; word-break: keep-all;}
+#voice-control .vc-mic {width: 100%; min-height: 48px; font-weight: 600; font-size: 16px;}
+#voice-control .vc-mic[aria-pressed=true] {background: #b32538; color: white;}
+#voice-control form {margin: 10px 0;}
+#voice-control input {padding: 8px 10px; border-radius: 8px; flex: 1; min-width: 0; font-size: 16px;}
+@media(max-width: 560px){
+  #voice-control {margin: auto auto 0; width: 100%; max-width: 100%; border-radius: 16px 16px 0 0;}
+}
+@media(max-height: 480px){
+  #voice-control[open] {max-height: 98dvh; display: block; overflow: auto;}
+  #voice-control .vc-content {max-height: 34dvh;}
+}

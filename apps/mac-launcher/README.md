@@ -1,5 +1,13 @@
 # MARICODE — Mac 앱
 
+## 원격 음성 모듈 배포
+
+서버는 음성 조작을 열 때마다 최대 5분에 한 번 공식 저장소 main의 `pilots/hapi/client-probe/voice-channel.txt`를 조회한다. API 1에 맞는 새 모듈은 번들의 공개키로 버전·지시문·JS·CSS의 Ed25519 서명을 확인한 뒤 앱 데이터에 원자적으로 저장한다. 실행 중인 패널은 닫았다가 다시 열면 반영된다.
+
+후속 배포는 `voice-control.mjs`, `voice-control.css`, 필요하면 `voice-channel.txt`의 prompt를 수정하고 저장소 루트에서 `node tools/sign-voice.mjs <더 큰 정수 버전> [개인키 파일]`을 실행한다. 개인키 기본 위치는 Git에서 제외한 `.runtime/voice-signing.pem`이다. 키를 별도로 안전하게 보관한다. 테스트 후 세 파일을 함께 커밋한다. 공개키·호스트 API·Gemini 전송 방식 변경에는 새 Mac 빌드가 필요하다.
+
+## 데이터 보존
+
 1.4.6는 전체 초기화를 실행하지 않으며 1.1.0에서 만든 데이터를 보존한다. 이전1.1.0 전환: Applications에서 이전 앱을 정상 교체한 뒤 첫 실행에서 기존 앱 데이터(등록·대화·설정·Hub/Runner)를 한 번 정리한다. 외부 CLI/프로젝트는 보존한다. 완료 표식 이후 새 데이터는 보존한다. 일반 업데이트 보존 정책의 이번 전환 예외이며 DMG 마운트 시 실행하는 설치 스크립트는 아니다.
 
 제품 코드는 [AGPL-3.0-only](LICENSE)다. 적용 범위는 `apps/mac-launcher`와 `pilots/hapi/client-probe`이며 제3자 고지는 유지한다. [사용 안내](USER-GUIDE.txt), [빌드 방법](BUILDING.txt), [고지](NOTICES.txt)는 앱 도움말에서도 볼 수 있다. 공개 릴리스의 설치·검증 범위는 저장소 README와 릴리스 안내를 따른다. 작업 화면은 앱 안에서 열린다.

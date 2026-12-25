@@ -10,6 +10,9 @@ function cleanStartNotice(){const notice=$('clean-start-notice');notice.hidden=s
 const chosen=()=>({local:true,server:$('server').checked,remote:false});
 function impact(){$('save').disabled=busy||!state;$('impact').textContent=$('server').checked?'다른 기기 접속 허용: 등록한 Tailscale 주소와 연결 코드 로그인을 거친 기기만 이 Mac의 작업에 들어옵니다.':'이 Mac 전용: 다른 기기에서 들어오는 작업 요청을 차단합니다.';}
 async function load(){if(!setupKey)throw Error('이 설정 화면은 Mac 앱 메뉴의 ‘이 Mac의 설정…’에서 열어 주세요.');const r=await fetch('/api/environment',{headers:{'X-Setup-Nonce':setupKey}});if(r.status===403)throw Error('설정 화면 연결이 만료됐습니다. Mac 앱 메뉴의 ‘이 Mac의 설정…’에서 다시 열어 주세요.');if(!r.ok)throw Error('설정을 읽지 못했습니다. 저장된 파일을 임의로 초기화하지 않습니다.');state=await r.json();cleanStartNotice();renderReset();checkedProviders=null;checkedRunner=null;progress();$('server').checked=state.roles.server;impact();$('title').textContent=state.configured?'이 컴퓨터의 작업 방식':'처음 시작하는 Maricode';$('saved').hidden=!state.configured;$('ai').hidden=!state.roles.local;$('runner').hidden=!state.roles.local||!state.runnerSetupAvailable;$('runner-prepare').disabled=true;$('runner-start').disabled=true;$('runner-stop').disabled=true;$('runner-reprepare').disabled=true;$('ai-list').replaceChildren();$('registration').hidden=state.aiRegistrationAvailable!==true;$('path-list').replaceChildren();$('check-ai').disabled=state.aiConfigurationRegistered!==true;$('ai-configuration').textContent=state.aiConfigurationRegistered===true?'이 머신의 기존 AI 실행 환경이 등록돼 있습니다. 아래에서 실제 설치·로그인 상태를 확인하세요. 등록만으로 실행 준비가 완료된 것은 아닙니다.':'이 머신의 AI 실행 환경이 아직 등록되지 않았습니다. 새 Mac의 CLI 설치·실행 경로 등록은 현재 자동 지원하지 않습니다. 역할 저장이나 계정 로그인만으로 준비가 완료되지 않습니다.';
+ $('remote-voice').hidden=!state.roles.server;
+ $('voice-key').value='';
+ showVoiceSetting(state.voiceLive);
  for(const link of document.querySelectorAll('.page-nav a')){link.hidden=link.getAttribute('href')==='/workspace'&&!state.roles.local;}
  $('summary').textContent=`이 Mac에서 작업${state.roles.server?' · 다른 기기 접속 허용':''} · 설정 버전 ${state.revision}`;
  $('continue').hidden=!state.roles.local;$('next').textContent=state.roles.server&&!state.remoteEndpointConfigured?'아직 접속 주소가 없습니다. 이 설정만으로 포트나 서비스를 공개하지 않습니다. 작업 공간 왼쪽 아래 메뉴의 ‘다른 기기 연결’에서 주소를 등록하세요.':'';
@@ -19,6 +22,31 @@ $('server').onchange=impact;
 $('roles').onsubmit=e=>{e.preventDefault();const roles=chosen();action(async()=>{if(!state)throw Error('현재 설정을 먼저 조회하세요.');const r=await fetch('/api/environment',{method:'POST',headers:{'Content-Type':'application/json','X-Setup-Nonce':setupKey},body:JSON.stringify({revision:state.revision,roles})});if(!r.ok)throw Error('저장 결과를 확정하지 못했습니다. 재전송하지 말고 저장 상태를 다시 확인하세요.');await load();$('status').textContent='설정을 저장했습니다.';if(window.webkit?.messageHandlers?.maricode)window.webkit.messageHandlers.maricode.postMessage('connect');});};
 $('reload').onclick=()=>action(async()=>{await load();$('status').textContent='서버에 저장된 설정을 불러왔습니다.';});
 action(load);
+
+function showVoiceSetting(enabled){
+  $('voice-setting-status').textContent=enabled?'켜짐 · 원격 기기에서 Gemini Live를 사용할 수 있습니다.':'꺼짐 · 기본 명령만 사용할 수 있습니다.';
+  $('voice-disable').disabled=!enabled;
+}
+async function configureVoice(enable){
+  const input=$('voice-key');
+  const key=enable?input.value.trim():'';
+  if(enable&&!key){input.focus();return;}
+  input.value='';
+  $('voice-disable').disabled=$('voice-enable').disabled=true;
+  try{
+    const result=await fetch('/api/environment/voice',{
+      method:'POST',headers:{'Content-Type':'application/json','X-Setup-Nonce':setupKey},
+      body:JSON.stringify({key}),signal:AbortSignal.timeout(8000)
+    });
+    if(!result.ok)throw Error();
+    showVoiceSetting((await result.json()).live);
+  }catch{
+    $('voice-setting-status').textContent='적용 여부를 확인하지 못했습니다. 키 형식을 확인하고 설정을 다시 조회하세요.';
+    $('voice-disable').disabled=false;
+  }finally{$('voice-enable').disabled=false;}
+}
+$('voice-enable').onclick=()=>action(()=>configureVoice(true));
+$('voice-disable').onclick=()=>action(()=>configureVoice(false));
 
 let accountBusy=false;
 async function accounts(){

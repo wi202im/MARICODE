@@ -1,5 +1,5 @@
 import {engines,engineName,canSteerSession,canInterruptSession} from './engines.mjs';
-import {setupVoiceInput} from './voice-input.mjs';
+import {setupVoiceInput,browserVoiceAdapter} from './voice-input.mjs';
 import {setupPanelLayout} from './panel-layout.mjs';
 import {cliProfileControls} from './cli-profile-ui.mjs';
 import {supportedChatCommands,chatCommandName,chatCommandSupported} from './command-support.mjs';
@@ -96,6 +96,109 @@ const usagePanel=workspaceLayout?createUsagePanel({root:$('usage-info'),api,mess
 const attachmentComposer=workspaceLayout?createAttachmentComposer({form:$('send-form'),prompt:$('prompt'),context:()=>({id:sessionId,active:session?.active,connected,busy,pending:actions?.pending}),upload:(id,body)=>api(`/api/sessions/${id}/upload`,{method:'POST',body}),changed:()=>render(),notice}):null;
 const voiceInput=workspaceLayout?setupVoiceInput({form:$('send-form'),prompt:$('prompt'),context:()=>token&&sessionId||'',changed:()=>render()}):null;
 const base=()=>`/api/sessions/${sessionId}`;
+
+// Voice controls outlive an individual chat. Only the Mac-verified, versioned module is loaded.
+let voiceView={}, closeVoice;
+if(workspaceLayout&&document.body.dataset.remoteVoice==='true'){
+  const button=document.createElement('button');
+  button.id='open-voice';
+  button.type='button';
+  button.textContent='음성 조작';
+  button.setAttribute('aria-haspopup','dialog');
+  document.querySelector('.topbar-actions').prepend(button);
+
+  function voiceRows(){
+    return trialSessions.map(config=>{
+      const card=sessionCards.get(config.id);
+      const {title,project,engine,state}=sessionPresentation({...config,firstPrompt:firstPrompts.get(config.id)},card?.snapshot,{stale:card?.stale});
+      return {id:config.id,title,project,engine,state};
+    });
+  }
+
+  async function openVoiceTarget({action,id,text},signal){
+    if(!token||busy||taskCreating||voiceInput?.active||!trialSessions.some(item=>item.id===id)){
+      throw Error('작업 상태가 바뀌었습니다. 목록을 다시 확인해 주세요.');
+    }
+    const expected=epoch+Number(id!==sessionId);
+    if(id!==sessionId)await selectSession(id);
+    else await refresh();
+    signal.throwIfAborted();
+    if(expected!==epoch||!token||id!==sessionId||session?.id!==id)throw Error('대화 전환을 확인하지 못했습니다.');
+    workspaceDrawer(false);
+    workspacePanel('chat');
+    fileTabs?.show(null);
+    if(action==='files'){
+      workspacePanel('files');
+      openPath('','directory');
+      return;
+    }
+    if(action==='changes'){
+      revealInPanel('git-review');
+      gitReview.load(true);
+      return;
+    }
+    if(action==='result'){
+      const reply=messages.map(messageView).findLast(m=>m?.role==='agent'&&m.text);
+      return {title:$('title').textContent,text:reply?.text??'현재 이력에 표시할 답변이 없습니다.'};
+    }
+    if(action==='draft'){
+      const prompt=$('prompt');
+      if(prompt.value||attachmentComposer?.count||actions?.pending||busy||prompt.readOnly){
+        throw Error('작성 중인 내용이나 처리 중인 요청을 먼저 확인해 주세요.');
+      }
+      prompt.value=text;
+      prompt.dispatchEvent(new Event('input',{bubbles:true}));
+      notice('지시 대상과 내용을 확인한 뒤 보내세요.');
+    }
+  }
+
+  async function loadVoice(version){
+    const path='/voice-control.mjs?v='+version;
+    if($('voice-style')?.dataset.version===String(version))return import(path);
+    const style=document.createElement('link');
+    style.rel='stylesheet';
+    style.href='/voice-control.css?v='+version;
+    style.dataset.version=version;
+    const ready=new Promise((resolve,reject)=>{style.onload=resolve;style.onerror=reject;});
+    document.head.append(style);
+    try{
+      const [module]=await Promise.all([import(path),ready]);
+      $('voice-style')?.remove();
+      style.id='voice-style';
+      return module;
+    }catch{style.remove();throw Error('음성 모듈을 열 수 없습니다. 화면을 새로고침해 주세요.');}
+  }
+
+  button.onclick=async()=>{
+    if(!token||button.disabled)return;
+    if(voiceInput?.active){notice('받아쓰기를 먼저 마쳐 주세요.');return;}
+    const mine=epoch;
+    button.disabled=true;
+    button.textContent='준비 중…';
+    try{
+      const [info]=await Promise.all([api('/api/voice/module',{method:'POST',body:{}}),refreshCatalog()]);
+      const {showVoice}=await loadVoice(info.version);
+      if(mine!==epoch||!token||document.hidden)return;
+      const Recognition=window.SpeechRecognition??window.webkitSpeechRecognition;
+      closeVoice=showVoice({
+        context:()=>epoch,current:()=>sessionId,rows:voiceRows,open:openVoiceTarget,
+        recognizer:Recognition?emit=>browserVoiceAdapter(Recognition,emit):null,
+        interpret:async(audio,signal)=>{
+          const body={requestId:crypto.randomUUID(),version:info.version,audio};
+          try{
+            return await api('/api/voice/turn',{method:'POST',body,signal:AbortSignal.any([signal,AbortSignal.timeout(25000)])});
+          }catch(error){
+            if(error.status===409)throw Error('사용 설정 또는 버전이 바뀌었거나 명령 처리 중입니다. 잠시 후 음성 조작을 다시 열어 주세요.');
+            if(error.status===502)throw Error('Gemini Live에서 명령을 확인하지 못했습니다. API 키와 연결 상태를 확인해 주세요.');
+            throw error;
+          }
+        }
+      },info,voiceView);
+    }catch(error){if(mine===epoch)notice(error.message);}
+    finally{button.disabled=false;button.textContent='음성 조작';}
+  };
+}
+
 // Pinned sessions: branchTurn marks a sent turn whose end (HAPI 'ready' event after seq) triggers the branch check.
 const branchPin=workspaceLayout&&$('branch-pin')?createBranchPin({api,section:$('branch-pin'),banner:$('branch-banner'),changed:()=>refreshCatalog().catch(()=>{}),shown:()=>renderProjects()}):null;let branchTurn=null;
 const fileTabs=workspaceLayout&&$('center-tabs')?createFileTabs({api,base,strip:$('center-tabs'),view:$('file-view'),host:document.querySelector('.conversation'),notice,editable:()=>fileEditEnabled,save:(path,content,expectedHash)=>api(base()+'/file-save',{method:'POST',body:{path,content,expectedHash}})}):null;
@@ -401,6 +504,7 @@ function refreshDevice(){
  return deviceRefreshing;
 }
 function clearLogin(message,state='login-needed'){
+ closeVoice?.();closeVoice=null;voiceView={};
  voiceInput?.cancel();
  // Only a refused refresh ends the device login; a network failure keeps it for the next reload.
  if(state==='expired'&&!desktopLogin&&readDeviceLogin(deviceStorage)?.refresh){const used=token;void refreshDevice().then(ok=>{if(token!==used&&ok){notice('로그인을 갱신했습니다. 실패한 요청은 다시 보내지 않았으니 결과를 확인한 뒤 다시 시도해 주세요.');beginRecovery();}else if(!ok&&readDeviceLogin(deviceStorage)?.refresh){showConnection('unavailable');}else if(!ok)clearLogin(message,'login-needed');});return;}
