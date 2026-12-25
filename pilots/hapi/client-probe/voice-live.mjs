@@ -19,34 +19,50 @@ export function validCommand(value){
     :value.text===undefined;
 }
 
+function providerFailure(error){
+  if(error?.code===429||error?.status==='RESOURCE_EXHAUSTED')return 'quota';
+  if([400,401,403,404].includes(error?.code)||['UNAUTHENTICATED','PERMISSION_DENIED','NOT_FOUND'].includes(error?.status))return 'access';
+  return 'network';
+}
+
+// Check the same model and tool schema with no user audio, prompt or workspace data.
+export function checkLive({key,signal,connect}){
+  return liveSession({key,signal,connect,checking:true});
+}
+
 // A turn ends at the proposed command. The model receives no workspace data or execution authority.
-export function interpretAudio({key,audio,prompt,signal,connect=(url,options)=>new WebSocket(url,options)}){
+export function interpretAudio({key,audio,prompt,signal,connect}){
+  return liveSession({key,audio,prompt,signal,connect,checking:false});
+}
+
+function liveSession({key,audio,prompt,signal,checking,connect=(url,options)=>new WebSocket(url,options)}){
   return new Promise((resolve,reject)=>{
     signal?.throwIfAborted();
     const ws=connect(endpoint,{headers:{'x-goog-api-key':key}});
     ws.binaryType='arraybuffer';
     let ready=false,done=false;
-    const fail=()=>finish(null);
-    const timer=setTimeout(fail,18000);
+    const fail=()=>finish(null,'network');
+    const timer=setTimeout(()=>finish(null,'timeout'),checking?9000:18000);
     signal?.addEventListener('abort',fail,{once:true});
-    function finish(command){
+    function finish(command,reason){
       if(done)return;
       done=true;
       clearTimeout(timer);
       signal?.removeEventListener('abort',fail);
       ws.close();
-      if(command)resolve(command);
-      else reject(Error('Gemini Live 명령을 확인하지 못했습니다.'));
+      if(reason)reject(Object.assign(Error('Gemini Live 응답을 확인하지 못했습니다.'),{reason}));
+      else resolve(command);
     }
     const send=packet=>ws.send(JSON.stringify(packet));
-    ws.onclose=ws.onerror=fail;
+    ws.onerror=fail;
+    ws.onclose=event=>finish(null,event.code===1008?'access':'network');
     ws.onopen=()=>{
       if(done)return;
       send({setup:{
         model:'models/gemini-live-1',
         generationConfig:{responseModalities:['AUDIO']},
         realtimeInputConfig:{automaticActivityDetection:{disabled:true}},
-        systemInstruction:{parts:[{text:prompt}]},
+        ...(checking?{}:{systemInstruction:{parts:[{text:prompt}]}}),
         tools:[{functionDeclarations:[{
           name:'maricode',description:'Propose one workspace command for local review.',
           parameters:{type:'OBJECT',properties,required:['action']}
@@ -57,7 +73,9 @@ export function interpretAudio({key,audio,prompt,signal,connect=(url,options)=>n
       if(done)return;
       try{
         const packet=JSON.parse(typeof data==='string'?data:Buffer.from(data).toString());
+        if(packet.error)return finish(null,providerFailure(packet.error));
         if(packet.setupComplete){
+          if(checking)return finish();
           if(ready)return fail();
           ready=true;
           send({realtimeInput:{activityStart:{}}});
@@ -68,9 +86,9 @@ export function interpretAudio({key,audio,prompt,signal,connect=(url,options)=>n
           send({realtimeInput:{activityEnd:{}}});
         }else if(packet.toolCall){
           const calls=packet.toolCall.functionCalls;
-          if(!ready||calls?.length!==1||calls[0].name!=='maricode'||!validCommand(calls[0].args))return fail();
+          if(!ready||calls?.length!==1||calls[0].name!=='maricode'||!validCommand(calls[0].args))return finish(null,'unclear');
           finish(calls[0].args);
-        }else if(packet.error||packet.toolCallCancellation||packet.serverContent?.turnComplete)fail();
+        }else if(packet.toolCallCancellation||packet.serverContent?.turnComplete)finish(null,'unclear');
       }catch{fail();}
     };
   });

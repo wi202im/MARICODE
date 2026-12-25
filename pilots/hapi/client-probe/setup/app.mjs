@@ -10,9 +10,10 @@ function cleanStartNotice(){const notice=$('clean-start-notice');notice.hidden=s
 const chosen=()=>({local:true,server:$('server').checked,remote:false});
 function impact(){$('save').disabled=busy||!state;$('impact').textContent=$('server').checked?'다른 기기 접속 허용: 등록한 Tailscale 주소와 연결 코드 로그인을 거친 기기만 이 Mac의 작업에 들어옵니다.':'이 Mac 전용: 다른 기기에서 들어오는 작업 요청을 차단합니다.';}
 async function load(){if(!setupKey)throw Error('이 설정 화면은 Mac 앱 메뉴의 ‘이 Mac의 설정…’에서 열어 주세요.');const r=await fetch('/api/environment',{headers:{'X-Setup-Nonce':setupKey}});if(r.status===403)throw Error('설정 화면 연결이 만료됐습니다. Mac 앱 메뉴의 ‘이 Mac의 설정…’에서 다시 열어 주세요.');if(!r.ok)throw Error('설정을 읽지 못했습니다. 저장된 파일을 임의로 초기화하지 않습니다.');state=await r.json();cleanStartNotice();renderReset();checkedProviders=null;checkedRunner=null;progress();$('server').checked=state.roles.server;impact();$('title').textContent=state.configured?'이 컴퓨터의 작업 방식':'처음 시작하는 Maricode';$('saved').hidden=!state.configured;$('ai').hidden=!state.roles.local;$('runner').hidden=!state.roles.local||!state.runnerSetupAvailable;$('runner-prepare').disabled=true;$('runner-start').disabled=true;$('runner-stop').disabled=true;$('runner-reprepare').disabled=true;$('ai-list').replaceChildren();$('registration').hidden=state.aiRegistrationAvailable!==true;$('path-list').replaceChildren();$('check-ai').disabled=state.aiConfigurationRegistered!==true;$('ai-configuration').textContent=state.aiConfigurationRegistered===true?'이 머신의 기존 AI 실행 환경이 등록돼 있습니다. 아래에서 실제 설치·로그인 상태를 확인하세요. 등록만으로 실행 준비가 완료된 것은 아닙니다.':'이 머신의 AI 실행 환경이 아직 등록되지 않았습니다. 새 Mac의 CLI 설치·실행 경로 등록은 현재 자동 지원하지 않습니다. 역할 저장이나 계정 로그인만으로 준비가 완료되지 않습니다.';
- $('remote-voice').hidden=!state.roles.server;
+ $('voice-settings').hidden=!state.roles.server;
+ $('voice-needs-server').hidden=state.roles.server;
  $('voice-key').value='';
- showVoiceSetting(state.voiceLive);
+ showVoiceSetting(state.voice);
  for(const link of document.querySelectorAll('.page-nav a')){link.hidden=link.getAttribute('href')==='/workspace'&&!state.roles.local;}
  $('summary').textContent=`이 Mac에서 작업${state.roles.server?' · 다른 기기 접속 허용':''} · 설정 버전 ${state.revision}`;
  $('continue').hidden=!state.roles.local;$('next').textContent=state.roles.server&&!state.remoteEndpointConfigured?'아직 접속 주소가 없습니다. 이 설정만으로 포트나 서비스를 공개하지 않습니다. 작업 공간 왼쪽 아래 메뉴의 ‘다른 기기 연결’에서 주소를 등록하세요.':'';
@@ -23,30 +24,57 @@ $('roles').onsubmit=e=>{e.preventDefault();const roles=chosen();action(async()=>
 $('reload').onclick=()=>action(async()=>{await load();$('status').textContent='서버에 저장된 설정을 불러왔습니다.';});
 action(load);
 
-function showVoiceSetting(enabled){
-  $('voice-setting-status').textContent=enabled?'켜짐 · 원격 기기에서 Gemini Live를 사용할 수 있습니다.':'꺼짐 · 기본 명령만 사용할 수 있습니다.';
-  $('voice-disable').disabled=!enabled;
+function showVoiceSetting(voice,reason){
+  const {live,used,limit}=voice;
+  const status=$('voice-setting-status');
+  const errors={
+    limit:'한도는 1~1,000 사이의 정수로 입력하세요.',
+    format:'Google AI Studio에서 발급한 키 전체를 입력하세요.',
+    access:'키 또는 Live 모델 접근 권한을 확인하세요.',
+    quota:'Google 프로젝트의 사용 한도와 결제 설정을 확인하세요.',
+    changed:'설정이 바뀌었습니다. 저장 상태를 다시 확인하세요.',
+    timeout:'Google 연결 시간이 초과됐습니다.',
+    network:'Google 연결에 실패했습니다. 네트워크와 API 키를 확인하세요.'
+  };
+  const label=live?'켜짐':'꺼짐';
+  $('voice-badge').textContent=label;
+  $('voice-disable').disabled=!live;
+  $('voice-key').placeholder=live?'키 또는 한도를 변경하려면 키를 다시 입력하세요':'키 붙여넣기';
+  $('voice-enable').textContent=live?'연결 확인 후 변경':'연결 확인 후 켜기';
+  $('voice-limit').value=limit;
+  status.dataset.error=String(!!reason);
+  status.textContent=(reason?(errors[reason]??errors.network)+' ':'')+label+' · 이번 실행 '+used+' / '+limit+'회 사용'+
+    (live?(used>=limit?' · 한도에 도달했습니다.':' · 원격 화면에서 ‘음성 조작’을 다시 여세요.'):'');
 }
 async function configureVoice(enable){
-  const input=$('voice-key');
+  const input=$('voice-key'),limit=$('voice-limit'),status=$('voice-setting-status');
   const key=enable?input.value.trim():'';
-  if(enable&&!key){input.focus();return;}
+  if(enable&&!key){status.textContent='Gemini API 키를 입력하세요.';input.focus();return;}
+  if(enable&&!limit.reportValidity())return;
   input.value='';
-  $('voice-disable').disabled=$('voice-enable').disabled=true;
+  status.dataset.error='false';
+  status.textContent=enable?'Google Gemini Live에 연결하는 중…':'키를 지우는 중…';
+  input.disabled=limit.disabled=$('voice-disable').disabled=$('voice-enable').disabled=true;
   try{
     const result=await fetch('/api/environment/voice',{
       method:'POST',headers:{'Content-Type':'application/json','X-Setup-Nonce':setupKey},
-      body:JSON.stringify({key}),signal:AbortSignal.timeout(8000)
+      body:JSON.stringify(enable?{key,limit:limit.valueAsNumber}:{key:''}),signal:AbortSignal.timeout(13000)
     });
-    if(!result.ok)throw Error();
-    showVoiceSetting((await result.json()).live);
+    const voice=await result.json();
+    if(typeof voice.live!=='boolean'||(!result.ok&&!voice.reason))throw Error();
+    showVoiceSetting(voice,voice.reason);
   }catch{
-    $('voice-setting-status').textContent='적용 여부를 확인하지 못했습니다. 키 형식을 확인하고 설정을 다시 조회하세요.';
+    status.textContent='적용 여부를 확인하지 못했습니다. ‘저장 상태 다시 확인’을 눌러 주세요.';
+    status.dataset.error='true';
     $('voice-disable').disabled=false;
-  }finally{$('voice-enable').disabled=false;}
+  }finally{input.disabled=limit.disabled=$('voice-enable').disabled=false;}
 }
 $('voice-enable').onclick=()=>action(()=>configureVoice(true));
 $('voice-disable').onclick=()=>action(()=>configureVoice(false));
+$('remote-voice').addEventListener('toggle',()=>{
+  if(!$('remote-voice').open)$('voice-key').value='';
+});
+window.addEventListener('pagehide',()=>{$('voice-key').value='';});
 
 let accountBusy=false;
 async function accounts(){

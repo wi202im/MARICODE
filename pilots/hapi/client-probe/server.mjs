@@ -58,10 +58,10 @@ export function allowedRoute(method,url,sessionId) {
   if(p!==base+'/messages/queued-state'&&/^\/messages\/[A-Za-z0-9_-]{1,80}(\/steer)?$/.test(p.slice(base.length))&&p.startsWith(base+'/messages/')&&!url.search)return p.endsWith('/steer')?method==='POST':method==='DELETE';
   return method==='POST'&&['/messages','/messages/queued-state','/resume','/archive','/upload','/fork','/abort'].some(x=>p===base+x);
 }
-export function createServer({cleanStart=false,appReset=null,pairing,deviceLogins,desktopAccess,upstream,sessionId,sessions=[{id:sessionId,label:"Codex 시험"}],origins=[],voiceUpdates,voiceInterpret,handoffTarget,taskTarget,accountConfig,accountCandidates={},environmentPath,runnerConfig,runnerService=runnerConfig?createRunnerSetup(runnerConfig):null,registrationService=accountConfig?createAccountRegistration(accountConfig,accountCandidates):null,accountsService=accountConfig?createAccounts(accountConfig):null,usageService=accountConfig?createUsageLimits(accountConfig):null,setupKey=randomBytes(32).toString('hex')}) {
+export function createServer({cleanStart=false,appReset=null,pairing,deviceLogins,desktopAccess,upstream,sessionId,sessions=[{id:sessionId,label:"Codex 시험"}],origins=[],voiceUpdates,voiceInterpret,voiceCheck,handoffTarget,taskTarget,accountConfig,accountCandidates={},environmentPath,runnerConfig,runnerService=runnerConfig?createRunnerSetup(runnerConfig):null,registrationService=accountConfig?createAccountRegistration(accountConfig,accountCandidates):null,accountsService=accountConfig?createAccounts(accountConfig):null,usageService=accountConfig?createUsageLimits(accountConfig):null,setupKey=randomBytes(32).toString('hex')}) {
   if(runnerConfig&&(runnerConfig.accountConfig!==accountConfig||new URL(runnerConfig.hubUrl).origin!==new URL(upstream).origin))throw Error('Runner must use the displayed account configuration and Hub');
   if(runnerConfig&&(handoffTarget||taskTarget))throw Error('Runner workspace cannot use a different fixed task target');
-  const voice=createVoiceService(voiceUpdates??createVoiceUpdates({cache:environmentPath&&join(dirname(environmentPath),'voice-v1.json')}),voiceInterpret);
+  const voice=createVoiceService(voiceUpdates??createVoiceUpdates({cache:environmentPath&&join(dirname(environmentPath),'voice-v1.json')}),voiceInterpret,voiceCheck);
   const environment=environmentPath?createEnvironment(environmentPath):null;
   // The setup key is never served over HTTP: the Mac app receives it on the launcher's stdout and opens
   // /setup#setup=<key>, so another local account or process cannot obtain it from this port.
@@ -182,7 +182,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
           if(!local||Object.keys(req.headers).some(k=>k.startsWith('tailscale-'))||u.search||req.method!=='POST'||
              req.headers['x-setup-nonce']!==setupNonce||req.headers.origin!=='http://'+host||
              !(await environment.read()).roles.server){res.writeHead(403).end();return;}
-          await voice.setup(req,res);return;
+          await voice.setup(req,res,async()=>(await environment.read()).roles.server);return;
         }
         if(u.pathname==='/api/environment/reset'&&appReset){
           // Local settings only: the reset itself runs on the next app start, before Hub/Runner.
@@ -205,7 +205,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
               try{await environment.save(JSON.parse(body));if(!(await environment.read()).roles.server)voice.disable();for(const stream of remoteStreams)stream.destroy();remoteStreams.clear();}
               catch{res.writeHead(409,{'Content-Type':'application/json'}).end(JSON.stringify({error:'설정을 저장하지 못했습니다. 현재 설정을 다시 조회하세요.'}));return;}
             }else if(req.method!=='GET'){res.writeHead(405).end();return;}
-            res.setHeader('Content-Type','application/json');res.end(JSON.stringify({...await environment.read(),cleanStart:cleanStart===true,appReset:appReset?.reset===true,resetRequested:appReset?await appReset.requested():false,resetAvailable:!!appReset,aiConfigurationRegistered:!!accountsService,aiRegistrationAvailable:!!registrationService,runnerSetupAvailable:!!runnerService,remoteEndpointConfigured:origins.length>0,voiceLive:voice.live}));return;
+            res.setHeader('Content-Type','application/json');res.end(JSON.stringify({...await environment.read(),cleanStart:cleanStart===true,appReset:appReset?.reset===true,resetRequested:appReset?await appReset.requested():false,resetAvailable:!!appReset,aiConfigurationRegistered:!!accountsService,aiRegistrationAvailable:!!registrationService,runnerSetupAvailable:!!runnerService,remoteEndpointConfigured:origins.length>0,voice:voice.status()}));return;
           }
           res.writeHead(405).end();return;
         }

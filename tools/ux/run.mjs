@@ -28,12 +28,23 @@ const pairing=globalThis.uxPairing=createPairing({authenticate:async()=>fakeJwt}
 const environmentPath=join(temp,'environment.json');await createEnvironment(environmentPath).save({revision:0,roles:{local:true,server:true,remote:false}});
 const deviceLogins=globalThis.uxDeviceLogins=createDeviceLogins({path:join(temp,'device-logins.json'),authenticate:async()=>`${b64({alg:'none'})}.${b64({exp:Math.floor(Date.now()/1000)+3600,n:Math.random()})}.x`});
 const origins=[];
-const app=createServer({origins,voiceUpdates:createVoiceUpdates(),upstream:hub.url,sessionId:ids.claude,sessions:sessionList,pairing,deviceLogins,environmentPath});await new Promise(r=>app.listen(0,'127.0.0.1',r));
+const voiceMock=globalThis.uxVoice={turns:0};
+const voiceCheck=async({key})=>{
+ if(key!=='synthetic-live-test')throw Object.assign(Error('mock rejection'),{reason:'access'});
+};
+const voiceInterpret=async({audio})=>{
+ voiceMock.turns++;
+ if(Buffer.from(audio,'base64').length<8000)throw Error('short recording');
+ return {action:'list',filter:'working'};
+};
+const app=createServer({origins,voiceCheck,voiceInterpret,voiceUpdates:createVoiceUpdates(),upstream:hub.url,sessionId:ids.claude,sessions:sessionList,pairing,deviceLogins,environmentPath});await new Promise(r=>app.listen(0,'127.0.0.1',r));
 const base=`http://127.0.0.1:${app.address().port}`;
 // The Mac app opens the setup page with this key in the fragment (see setup/setup-key.mjs).
 globalThis.uxSetupKey=app.setupKey;
 const remoteBase='http://localhost:'+app.address().port;
 origins.push(remoteBase);
+globalThis.uxVoice.remote=remoteBase;
+globalThis.uxVoice.local=base;
 // Scenarios marked localFiles get a server whose sessions run on this Mac in the fixture project,
 // so file reads/saves go through the local checks. Kept separate: it also changes the project list.
 let localBase=null;

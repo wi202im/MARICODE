@@ -38,3 +38,34 @@ test('cancel closes the connection, rejects broad or ambiguous tool calls',async
   assert.ok(closed);
   for(const args of [{action:'approve'},{action:'draft'},{action:'open',index:0},{action:'open',index:2,query:'other'},{action:'open',url:'x'}])assert.equal(validCommand(args),false);
 });
+
+test('Live connection check closes at setupComplete without an audio turn or any user content',async()=>{
+  const {checkLive}=await import('./voice-live.mjs');
+  const frames=[];
+  let closed=0;
+  const ws={send:s=>frames.push(JSON.parse(s)),close:()=>closed++};
+  const verified=checkLive({key:'synthetic',connect:()=>ws});
+  ws.onopen();
+  assert.deepEqual(Object.keys(frames[0]),['setup']);
+  assert.equal(frames[0].setup.model,'models/gemini-live-1');
+  assert.equal(frames[0].setup.systemInstruction,undefined);
+  ws.onmessage({data:'{"setupComplete":{}}'});
+  await verified;
+  assert.equal(frames.length,1);
+  assert.equal(closed,1);
+});
+
+test('Live check sanitizes provider failures, times out and never retries',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {checkLive}=await import('./voice-live.mjs');
+  for(const [status,reason] of [[403,'access'],[429,'quota'],[503,'network'],[0,'timeout']]){
+    let count=0;
+    const ws={send(){},close(){}};
+    const result=checkLive({key:'synthetic',connect:()=>{count++;return ws;}});
+    ws.onopen();
+    if(status)ws.onmessage({data:JSON.stringify({error:{code:status,message:'sensitive'}})});
+    else t.mock.timers.tick(11000);
+    await assert.rejects(result,e=>e.reason===reason&&!e.message.includes('sensitive'));
+    assert.equal(count,1);
+  }
+});

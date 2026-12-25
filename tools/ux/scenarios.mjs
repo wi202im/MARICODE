@@ -35,6 +35,54 @@ export const scenarios=[
     if(globalThis.uxHub.hits.slice(before).some(call=>!call.endsWith('/messages/queued-state'))||!await ui.evaluate("document.getElementById('prompt').value==='실패 원인 확인해 줘'"))throw Error('초안 확인 실패');
   }]
  ]},
+ {name:'원격 음성 조작 · Gemini Live',goal:'서버 설정부터 음성 한 턴까지 모의 Gemini로 확인한다',steps:[
+  ['서버 Mac에서 키 거부 확인',async ui=>{
+    await ui.goto(await ui.evaluate("location.origin")+'/setup#setup='+globalThis.uxSetupKey);
+    await ui.wait(500);
+    await ui.click('#remote-voice summary');
+    await ui.evaluate("document.querySelector('#voice-key').value='synthetic-invalid-key';true");
+    await ui.click('#voice-enable');
+    if(!await ui.evaluate("!document.querySelector('#voice-key').value && document.querySelector('#voice-disable').disabled && document.querySelector('#voice-setting-status').textContent.includes('권한')"))throw Error('거부 처리 오류');
+  }],
+  ['연결 확인 후 한 번만 허용',async ui=>{
+    await ui.evaluate("document.querySelector('#voice-key').value='synthetic-live-test';document.querySelector('#voice-limit').value=1;true");
+    await ui.click('#voice-enable');
+    if(!await ui.evaluate("!document.querySelector('#voice-key').value && !document.querySelector('#voice-disable').disabled"))throw Error('활성화 실패');
+  }],
+  ['휴대폰 화면에서 명령 도중 녹음 취소',async ui=>{
+    await ui.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    await ui.goto(globalThis.uxVoice.remote+'/workspace');
+    await ui.login();
+    await ui.wait(900);
+    await ui.click('#open-voice');
+    await ui.evaluate(`window.ctx=new AudioContext(); const oscillator=ctx.createOscillator();oscillator.start();
+      navigator.mediaDevices.getUserMedia=async()=>{
+        await ctx.resume();
+        const dest=ctx.createMediaStreamDestination();
+        oscillator.connect(dest);
+        return window.mockStream=dest.stream;
+      };true`);
+    await ui.click('.vc-mic');
+    await ui.click('.vc-cancel');
+    if(globalThis.uxVoice.turns||!await ui.evaluate("mockStream.getAudioTracks()[0].readyState==='ended'"))throw Error('취소한 오디오가 남음');
+  }],
+  ['합성 음성 한 턴 후 누적 사용 한도 적용',async ui=>{
+    await ui.click('.vc-mic');
+    await ui.wait(500);
+    await ui.click('.vc-mic');
+    await ui.wait(400);
+    if(globalThis.uxVoice.turns!==1||!await ui.evaluate("document.querySelectorAll('#voice-control section button').length===2 && document.querySelector('.vc-mic').disabled"))throw Error('명령 또는 한도 확인 실패');
+  }],
+  ['서버 Mac에서 사용 횟수 확인 후 키 해제',async ui=>{
+    await ui.send('Emulation.clearDeviceMetricsOverride');
+    await ui.goto(globalThis.uxVoice.local+'/setup#setup='+globalThis.uxSetupKey);
+    await ui.wait(500);
+    await ui.click('#remote-voice summary');
+    if(!await ui.evaluate("document.querySelector('#voice-setting-status').textContent.includes('1 / 1')"))throw Error('사용량 누락');
+    await ui.click('#voice-disable');
+    if(!await ui.evaluate("document.querySelector('#voice-disable').disabled"))throw Error('키 해제 실패');
+  }]
+ ]},
  {name:'공통 레이아웃과 패널 너비 조절',goal:'데스크톱 패널을 조절하고 모바일에서도 같은 제목과 패널 탐색을 유지한다',session:ids.claude,steps:[
   ['양쪽 패널을 열고 왼쪽 경계 드래그',async ui=>{await ui.click('#info-tab');const p=JSON.parse(await ui.evaluate("(()=>{const r=document.querySelector('.panel-resizer-left').getBoundingClientRect();return JSON.stringify({x:r.x+3,y:r.y+100});})()"));await ui.send('Input.dispatchMouseEvent',{type:'mousePressed',x:p.x,y:p.y,button:'left',clickCount:1});await ui.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:p.x+60,y:p.y,button:'left',buttons:1});await ui.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:p.x+60,y:p.y,button:'left',clickCount:1});if(!await ui.evaluate("document.getElementById('sidebar').getBoundingClientRect().width>=310"))throw Error('왼쪽 너비 변경 실패');return {changes:1};}],
   ['보이는 경계선 위와 양옆 3px에서 바로 잡힘',async ui=>{const miss=await ui.evaluate(`(()=>{const out=[];for(const [sel,edge] of [['#sidebar','right'],['#inspector','left']]){const b=document.querySelector(sel).getBoundingClientRect(),x=edge==='right'?b.right:b.left;for(const dx of [-3,0,3])if(!document.elementFromPoint(x+dx,b.top+b.height/2)?.closest('.panel-resizer'))out.push(sel+dx);}return out.join(',');})()`);if(miss)throw Error('못 잡는 위치: '+miss);return {changes:1};}],

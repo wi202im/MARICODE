@@ -9,6 +9,7 @@ import http from 'node:http';
 import {mkdir,readFile} from 'node:fs/promises';
 import {isAbsolute,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {createVoiceUpdates} from '../../pilots/hapi/client-probe/voice-updates.mjs';
 import {createServer} from '../../pilots/hapi/client-probe/server.mjs';
 import {createPairing} from '../../pilots/hapi/client-probe/pairing.mjs';
 import {createDeviceLogins} from '../../pilots/hapi/client-probe/device-logins.mjs';
@@ -49,8 +50,11 @@ export async function startDesktopWeb({directory,port=61192,beforeClose=async()=
   }
   if(backend)desktopAccess=createDesktopAccess({directory,authenticate:()=>backend.authenticate()});
   stage='web';
-  web=createServer({cleanStart:cleanStart.reset,appReset:{reset:reset.reset,requested:()=>appResetRequested(directory),request:()=>requestAppReset(directory),cancel:()=>cancelAppReset(directory)},origins,desktopAccess,pairing:backend?createPairing({authenticate:()=>backend.authenticate()}):undefined,deviceLogins:backend?createDeviceLogins({path:join(directory,'device-logins.json'),authenticate:()=>backend.authenticate()}):undefined,...(backend?{upstream:backend.upstream,accountConfig:backend.accountConfig,runnerService:backend.runnerService}:{upstream:`http://127.0.0.1:${unconfiguredHub.address().port}`}),sessions:[],environmentPath:join(directory,'environment.json')});
+  const voiceUpdates=deps.voiceUpdates??createVoiceUpdates({cache:join(directory,'voice-v1.json')});
+  web=createServer({voiceUpdates,cleanStart:cleanStart.reset,appReset:{reset:reset.reset,requested:()=>appResetRequested(directory),request:()=>requestAppReset(directory),cancel:()=>cancelAppReset(directory)},origins,desktopAccess,pairing:backend?createPairing({authenticate:()=>backend.authenticate()}):undefined,deviceLogins:backend?createDeviceLogins({path:join(directory,'device-logins.json'),authenticate:()=>backend.authenticate()}):undefined,...(backend?{upstream:backend.upstream,accountConfig:backend.accountConfig,runnerService:backend.runnerService}:{upstream:`http://127.0.0.1:${unconfiguredHub.address().port}`}),sessions:[],environmentPath:join(directory,'environment.json')});
   await new Promise((resolve,reject)=>{web.once('error',reject);web.listen(port,'127.0.0.1',resolve);});
+  // Check the public, signed assets only. Local startup never waits for GitHub or contacts Gemini.
+  if(backend&&environment.roles.server)void voiceUpdates.check().catch(()=>{});
   async function startRemote(expected,prepare=false){
    if(closed||closing||remoteBusy||!backend)throw Error('Remote start unavailable');
    remoteBusy=true;

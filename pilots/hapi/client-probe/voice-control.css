@@ -48,3 +48,9 @@
   #voice-control[open] {max-height: 98dvh; display: block; overflow: auto;}
   #voice-control .vc-content {max-height: 34dvh;}
 }
+
+#voice-control .vc-record {display: flex; align-items: stretch; gap: 8px;}
+#voice-control .vc-mic {flex: 1; min-width: 0; font-variant-numeric: tabular-nums;}
+#voice-control .vc-cancel {flex: none; min-width: 64px; background: var(--surface2);}
+#voice-control .vc-cancel[hidden] {display: none;}
+#voice-control .vc-mic:disabled {opacity: .75;}

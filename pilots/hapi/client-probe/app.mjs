@@ -89,7 +89,11 @@ async function api(path,{method='GET',body,signal}={}){
   catch(error){throw Error(error?.name==='TimeoutError'?'서버 응답이 늦어 결과를 확인하지 못했습니다.':'서버에 연결하지 못했습니다. 네트워크와 서버 상태를 확인해 주세요.',{cause:error});}
   if(r.status===426)throw Object.assign(Error('서버와 화면 버전이 맞지 않습니다. 입력 내용을 보관한 뒤 새로고침해 주세요. 이 요청은 실행되지 않았습니다.'),{status:426,rejected:true});
   if(r.status===401&&path!=='/api/pair'){if(usedToken&&usedToken===token)clearLogin('로그인이 만료됐습니다. 다시 연결해 주세요.','expired');throw Object.assign(Error('로그인 정보를 확인하고 다시 연결해 주세요.'),{status:401,rejected:path.endsWith('/upload')});}
-  if(!r.ok){const error=Object.assign(Error(`${requestFailure(r.status)} (오류 ${r.status}). 상태를 다시 확인해 주세요.`),{status:r.status});if(path.endsWith('/upload')||path==='/api/session-terminal'||path.startsWith('/api/tasks')||path.startsWith('/api/claude-import')||path.startsWith('/api/codex-import')||path==='/api/account-profiles'||path==='/api/pair'||path.includes('/permissions/')||/\/(file|directory|resume)$/.test(path.split('?')[0])||path==='/api/navigation'||path.startsWith('/api/branch')||path.endsWith('/settings')||path.endsWith('/archive')||path.endsWith('/file-save')){try{const detail=await r.json();error.rejected=detail.rejected===true;error.reason=detail.reason;if((error.rejected||detail.reason==='RUNNER_SETUP')&&typeof detail.error==='string')error.message=detail.error;}catch{}}throw error;}
+  if(!r.ok){const error=Object.assign(Error(`${requestFailure(r.status)} (오류 ${r.status}). 상태를 다시 확인해 주세요.`),{status:r.status});if(path==='/api/voice/turn'){
+    try{const detail=await r.json();error.reason=detail.reason;error.remaining=detail.remaining;}catch{}
+    throw error;
+  }
+  if(path.endsWith('/upload')||path==='/api/session-terminal'||path.startsWith('/api/tasks')||path.startsWith('/api/claude-import')||path.startsWith('/api/codex-import')||path==='/api/account-profiles'||path==='/api/pair'||path.includes('/permissions/')||/\/(file|directory|resume)$/.test(path.split('?')[0])||path==='/api/navigation'||path.startsWith('/api/branch')||path.endsWith('/settings')||path.endsWith('/archive')||path.endsWith('/file-save')){try{const detail=await r.json();error.rejected=detail.rejected===true;error.reason=detail.reason;if((error.rejected||detail.reason==='RUNNER_SETUP')&&typeof detail.error==='string')error.message=detail.error;}catch{}}throw error;}
   return r.json();
 }
 const usagePanel=workspaceLayout?createUsagePanel({root:$('usage-info'),api,messages:()=>messages}):null;
@@ -184,12 +188,27 @@ if(workspaceLayout&&document.body.dataset.remoteVoice==='true'){
         context:()=>epoch,current:()=>sessionId,rows:voiceRows,open:openVoiceTarget,
         recognizer:Recognition?emit=>browserVoiceAdapter(Recognition,emit):null,
         interpret:async(audio,signal)=>{
-          const body={requestId:crypto.randomUUID(),version:info.version,audio};
+          const body={requestId:crypto.randomUUID(),version:info.version,activation:info.activation,audio};
           try{
-            return await api('/api/voice/turn',{method:'POST',body,signal:AbortSignal.any([signal,AbortSignal.timeout(25000)])});
+            const {remaining,...command}=await api('/api/voice/turn',{method:'POST',body,signal:AbortSignal.any([signal,AbortSignal.timeout(25000)])});
+            info.remaining=remaining;
+            return command;
           }catch(error){
             if(error.status===409)throw Error('사용 설정 또는 버전이 바뀌었거나 명령 처리 중입니다. 잠시 후 음성 조작을 다시 열어 주세요.');
-            if(error.status===502)throw Error('Gemini Live에서 명령을 확인하지 못했습니다. API 키와 연결 상태를 확인해 주세요.');
+            if(error.status===429){
+              info.remaining=0;
+              throw Error('이 Mac의 이번 실행 한도에 도달했습니다. 텍스트로 명령할 수 있습니다.');
+            }
+            if(error.status===502){
+              info.remaining=error.remaining;
+              const errors={
+                access:'서버 Mac에서 Gemini API 키와 모델 접근 권한을 확인해 주세요.',
+                quota:'Google 사용 한도에 도달했습니다. 서버 Mac에서 프로젝트 설정을 확인하세요.',
+                unclear:'명령을 이해하지 못했습니다. 대화 이름이나 번호와 원하는 작업을 말씀해 주세요.',
+                timeout:'Gemini Live 응답 시간이 초과됐습니다. 자동으로 다시 보내지 않습니다.'
+              };
+              throw Error(errors[error.reason]??'서버 Mac과 Gemini Live의 연결을 확인해 주세요. 자동으로 다시 보내지 않습니다.');
+            }
             throw error;
           }
         }

@@ -35,3 +35,22 @@ test('voice clips are little-endian PCM16 at bounded amplitude',()=>{
   const clip=pcm16(new Float32Array([-2,0,1]));
   assert.deepEqual([...Buffer.from(clip,'base64')],[0,128,0,0,255,127]);
 });
+
+test('empty and near-silent samples are rejected before a paid command',async()=>{
+  const {hasAudio}=await import('./voice-control.mjs');
+  const samples=new Float32Array(16000);
+  assert.equal(hasAudio(samples),false);
+  samples.fill(0.00001);
+  samples[0]=1;
+  assert.equal(hasAudio(samples),false);
+  samples.fill(0.03,4000,7000);
+  assert.equal(hasAudio(samples),true);
+});
+test('choosing from ambiguous results retains the original task only for a plain selection',async()=>{
+  const {chooseTarget}=await import('./voice-control.mjs');
+  const draft={action:'draft',query:'배포',text:'진행 상황 정리'};
+  assert.deepEqual(chooseTarget({action:'open',index:2},draft),{action:'draft',index:2,text:draft.text});
+  assert.deepEqual(chooseTarget({action:'result',index:2},draft),{action:'result',index:2});
+  assert.deepEqual(chooseTarget({action:'open',query:'회귀'},draft),{action:'open',query:'회귀'});
+  assert.deepEqual(parseCommand('두 번째 거'),{action:'open',index:2});
+});

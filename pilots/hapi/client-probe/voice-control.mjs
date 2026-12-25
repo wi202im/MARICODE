@@ -12,13 +12,20 @@ export function parseCommand(input){
   if(/변경\s*(파일|내역|내용)|바뀐\s*파일|깃\s*상태|git\s*상태/i.test(text))return {action:'changes',index};
   if(/파일\s*(목록|트리|탐색)/.test(text))return {action:'files',index};
   if(/결과|마지막\s*(?:답변|응답)|최신\s*답변/.test(text))return {action:'result',index};
-  if(order&&/열|보여|상세|자세|어떤/.test(text))return {action:'open',index};
+  if(order&&(/열|보여|상세|자세|어떤/.test(text)||/^(?:거|것|걸|꺼|거로|걸로)?$/.test(text.replace(order[0],'').trim())))return {action:'open',index};
   if(/승인\s*(대기|필요|기다)|승인.*보여/.test(text))return {action:'list',filter:'approval'};
   if(/작업\s*중|진행\s*중|실행\s*중/.test(text))return {action:'list',filter:'working'};
   if(/목록|전체|상태|작업들/.test(text))return {action:'list'};
   const target=/^(.+?)\s*열어(?:\s*줘)?$/.exec(text);
   if(target)return {action:'open',query:target[1]};
   return null;
+}
+
+// Narrow an ambiguous target within this dialog. A different command replaces the pending intent.
+export function chooseTarget(cmd,pending){
+  if(!pending||cmd?.action!=='open'||!cmd.index)return cmd;
+  const {query,...intent}=pending;
+  return {...intent,index:cmd.index};
 }
 
 export function resolveCommand(cmd,rows,displayed,current){
@@ -57,6 +64,15 @@ export function pcm16(samples){
   return btoa(binary);
 }
 
+// Ignore silence and isolated clicks. Even a short syllable passes at 16 kHz.
+export function hasAudio(samples){
+  let audible=0;
+  for(const sample of samples)if(Math.abs(sample)>0.001&&++audible>=160)return true;
+  return false;
+}
+
+class RecordingError extends Error {}
+
 async function recordTurn(signal,ready){
   const stream=await navigator.mediaDevices.getUserMedia({audio:true});
   const release=()=>stream.getTracks().forEach(track=>track.stop());
@@ -64,21 +80,30 @@ async function recordTurn(signal,ready){
     signal.throwIfAborted();
     const recorder=new MediaRecorder(stream);
     const parts=[];
+    let confirmed=false;
     await new Promise((resolve,reject)=>{
-      const stop=()=>{if(recorder.state==='recording')recorder.stop();};
+      const stop=()=>{
+        if(recorder.state==='recording'){
+          confirmed=true;
+          recorder.stop();
+        }
+      };
       recorder.ondataavailable=e=>parts.push(e.data);
       recorder.onstop=resolve;
       recorder.onerror=reject;
-      signal.addEventListener('abort',()=>{stop();release();reject(signal.reason);},{once:true});
+      signal.addEventListener('abort',()=>{release();reject(signal.reason);},{once:true});
       recorder.start();
       ready(stop);
     });
     release();
     signal.throwIfAborted();
+    if(!confirmed)throw new RecordingError('녹음이 중단되어 전송하지 않았습니다.');
     const decoder=new OfflineAudioContext(1,1,16000);
     const decoded=await decoder.decodeAudioData(await new Blob(parts).arrayBuffer());
-    if(decoded.duration<0.25||decoded.duration>31)throw Error('한 번에 30초 이내로 말씀해 주세요.');
-    return pcm16(decoded.getChannelData(0));
+    if(decoded.duration<0.25||decoded.duration>31)throw new RecordingError('한 번에 0.25초 이상, 30초 이내로 말씀해 주세요.');
+    const samples=decoded.getChannelData(0);
+    if(!hasAudio(samples))throw new RecordingError('소리가 작아 전송하지 않았습니다. 마이크를 확인해 주세요.');
+    return pcm16(samples);
   }finally{release();}
 }
 
@@ -111,7 +136,10 @@ export function showVoice(host,info,memory){
     <footer>
       <div class="vc-filters"><button>전체</button><button>작업 중</button><button>승인 대기</button><button>최근 답변</button></div>
       <p class="vc-status" role="status"></p>
-      <button class="vc-mic primary" aria-pressed="false"></button>
+      <div class="vc-record">
+        <button class="vc-mic primary" aria-pressed="false"></button>
+        <button class="vc-cancel" hidden>취소</button>
+      </div>
       <form><input aria-label="텍스트 명령" placeholder="예) 두 번째 결과 보여줘" autocomplete="off" maxlength="4000"><button>실행</button></form>
       <small></small>
     </footer>`;
@@ -124,13 +152,21 @@ export function showVoice(host,info,memory){
   get('small').textContent=(!available?'이 브라우저는 음성 조작을 지원하지 않습니다. 텍스트로 명령하세요.':live
     ?'마치면 음성을 Google Gemini Live에 전송합니다. API 요금이 발생할 수 있습니다.'
     :'브라우저가 음성을 외부 서비스에 보낼 수 있습니다. Gemini Live는 서버 Mac 설정에서 켜세요.')+' · v'+info.version+(info.failed?' · 업데이트 확인 실패':'');
-  let turn=null,finishRecording,timer;
+  const discard=get('.vc-cancel');
+  let turn=null,finishRecording,timer,tick,pending,recording=false;
+  function clearTimers(){
+    clearTimeout(timer);
+    clearInterval(tick);
+  }
   function controls(){
     const listening=!!finishRecording;
     for(const button of panel.querySelectorAll('section button,.vc-filters button,form button,input'))button.disabled=!!turn;
-    mic.disabled=!!turn&&!listening;
+    discard.hidden=!recording;
+    const capped=live&&info.remaining===0;
+    mic.disabled=capped||!!turn&&!listening;
     mic.hidden=!available;
-    mic.textContent=listening?'명령 마치기':label;
+    const count=live&&Number.isInteger(info.remaining)?' · '+info.remaining+'회 남음':'';
+    mic.textContent=listening?'명령 마치기':capped?'한도 도달 · 텍스트 명령 가능':label+count;
     mic.setAttribute('aria-pressed',String(listening));
   }
   function draw(rows){
@@ -152,11 +188,18 @@ export function showVoice(host,info,memory){
     get('.vc-content').scrollTop=0;
   }
   function cancel(){
-    clearTimeout(timer);
+    clearTimers();
+    recording=false;
     turn?.abort();
     turn=null;
     finishRecording=null;
   }
+  function discardRecording(message){
+    cancel();
+    controls();
+    status.textContent=message;
+  }
+  discard.onclick=()=>discardRecording(finishRecording?'녹음을 취소했습니다.':'명령을 취소했습니다.');
   function close(){
     cancel();
     window.removeEventListener('pagehide',close);
@@ -172,13 +215,21 @@ export function showVoice(host,info,memory){
     const context=host.context();
     controls();
     try{
-      const intent=await command(signal,context);
+      const intent=chooseTarget(await command(signal,context),pending);
       if(signal.aborted)return;
+      recording=false;
+      controls();
       if(host.context()!==context)throw Error('작업 화면이 바뀌었습니다. 대상을 다시 확인해 주세요.');
       const target=resolveCommand(intent,host.rows(),memory.rows,host.current());
+      pending=null;
       if(target.action==='list'){
         draw(target.rows);
-        status.textContent=intent.action==='list'?'순서로 대화를 선택할 수 있습니다.':'대화가 여러 개입니다. 하나를 선택하세요.';
+        if(intent.action==='list')status.textContent='순서로 대화를 선택할 수 있습니다.';
+        else{
+          pending=intent;
+          const action={draft:'초안 작성',files:'파일 목록',changes:'변경 내역',result:'최근 답변',open:'열기'}[intent.action];
+          status.textContent=action+' · 대화가 여러 개입니다. 번호를 말하거나 누르세요.';
+        }
         return;
       }
       status.textContent='대화를 확인하고 있습니다…';
@@ -201,24 +252,38 @@ export function showVoice(host,info,memory){
   mic.onclick=()=>{
     if(finishRecording){finishRecording();return;}
     run(async (signal,context)=>{
+      recording=true;
+      controls();
       status.textContent='마이크 준비 중…';
       function ready(stop){
         if(signal.aborted)return;
-        status.textContent='듣고 있습니다. 말을 마치면 아래 버튼을 누르세요.';
+        const deadline=performance.now()+30000;
+        status.textContent=live?'듣고 있습니다. 30초 안에 마치면 전송합니다.':'듣고 있습니다. 말을 마치면 아래 버튼을 누르세요.';
         finishRecording=()=>{
-          clearTimeout(timer);
+          clearTimers();
           finishRecording=null;
           controls();
           status.textContent='명령을 해석하고 있습니다…';
           stop();
         };
-        timer=setTimeout(finishRecording,30000);
+        timer=setTimeout(()=>{
+          if(live)discardRecording('30초가 지나 전송하지 않았습니다. 짧게 다시 말씀해 주세요.');
+          else finishRecording?.();
+        },30000);
         controls();
+        const tickLabel=()=>{mic.textContent='명령 마치기 · '+Math.max(0,Math.ceil((deadline-performance.now())/1000))+'초';};
+        tickLabel();
+        tick=setInterval(tickLabel,500);
       }
       if(live){
         let audio;
         try{audio=await recordTurn(signal,ready);}
-        catch{throw Error('녹음을 마치지 못했습니다. 마이크 권한과 녹음 시간을 확인해 주세요.');}
+        catch(error){
+          if(error instanceof RecordingError)throw error;
+          if(error.name==='NotAllowedError')throw Error('이 사이트의 마이크 사용을 허용한 뒤 다시 눌러 주세요.');
+          if(error.name==='NotFoundError')throw Error('마이크를 찾지 못했습니다. 기기 연결을 확인해 주세요.');
+          throw Error('녹음을 마치지 못했습니다. 마이크 사용 상태를 확인해 주세요.');
+        }
         signal.throwIfAborted();
         if(host.context()!==context)throw Error('작업 화면이 바뀌어 녹음을 취소했습니다.');
         return host.interpret(audio,signal);
