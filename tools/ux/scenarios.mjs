@@ -7,32 +7,56 @@ async function expectPinnedPrompt(ui){
  if(!visible)throw Error('상단 요약이 보이는 위치에 없음');return {changes:1};
 }
 export const scenarios=[
- {name:'원격 음성 조작',goal:'모의 한국어 음성으로 목록 조회 후 순서를 참조하고 초안을 확인한다',remote:true,session:ids.claude,steps:[
-  ['휴대폰에서 음성 조작 열기',async ui=>{
+ {name:'원격 음성 조작',goal:'키 확인 전·거부·해제 시 받아쓰기만 남고, 확인된 동안만 명령을 처리한다',remote:true,steps:[
+  ['키가 없으면 입력창 마이크만 표시',async ui=>{
     await ui.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
-    await ui.wait(400);
-    await ui.evaluate(`window.SpeechRecognition=class{
-      start(){this.onstart();this.onresult({results:[[{transcript:window.utterance}]]});this.onend();}
+    await ui.send('Page.addScriptToEvaluateOnNewDocument',{source:`window.confirm=()=>true;window.SpeechRecognition=class{
+      start(){this.onstart();this.onresult({results:[[{transcript:'두 번째 거 열어'}]]});this.onend();}
       abort(){}
-    };window.utterance='작업 중인 것만 보여줘';true`);
-    await ui.click('#open-voice');
-    await ui.expectVisible('#voice-control .vc-mic');
+    }`});
+    await ui.evaluate(`sessionStorage.setItem('hapi-trial-selected-session','${ids.claude}');true`);
+    await ui.goto(globalThis.uxVoice.remote+'/workspace');
+    await ui.login();
+    await ui.wait(900);
+    await ui.expectVisible('#voice-input');
+    if(await ui.evaluate("!!document.querySelector('#open-voice,#voice-control')"))throw Error('키 없이 음성 조작이 열림');
   }],
-  ['작업 중인 대화만 표시',async ui=>{
-    await ui.click('.vc-mic');
+  ['키 거부 후에도 받아쓰기는 대화를 옮기지 않고 글자만 입력',async ui=>{
+    if(await globalThis.uxVoice.configure('synthetic-invalid-key')!==502)throw Error('키 거부 실패');
+    await ui.evaluate("window.originalTitle=document.getElementById('title').textContent;document.getElementById('refresh-list').click();true");
+    await ui.wait(450);
+    await ui.click('#voice-input');
+    if(!await ui.evaluate("!document.getElementById('open-voice')&&document.getElementById('title').textContent===originalTitle&&document.getElementById('prompt').value==='두 번째 거 열어'"))throw Error('받아쓰기 분리 실패');
+  }],
+  ['연결 확인 후 같은 화면에서 작업 중 목록 조회',async ui=>{
+    if(await globalThis.uxVoice.configure('synthetic-live-test')!==200)throw Error('키 활성화 실패');
+    await ui.evaluate("document.getElementById('refresh-list').click();true");
+    await ui.expectVisible('#open-voice');
+    await ui.click('#open-voice');
+    await ui.click('.vc-filters button:nth-child(2)');
     if(!await ui.evaluate("document.querySelectorAll('#voice-control section button').length===2"))throw Error('작업 상태 필터 실패');
   }],
   ['두 번째 거 열어',async ui=>{
-    await ui.evaluate("window.utterance='두 번째 거 열어';window.expectedTitle=document.querySelector('#voice-control section button:nth-child(2) strong').textContent;true");
-    await ui.click('.vc-mic');
+    await ui.evaluate("window.expectedTitle=document.querySelector('#voice-control section button:nth-child(2) strong').textContent;document.querySelector('#voice-control input').value='두 번째 거 열어';true");
+    await ui.click('#voice-control form button');
     if(!await ui.evaluate("!document.querySelector('#voice-control')&&document.getElementById('title').textContent.includes(expectedTitle)"))throw Error('선택 대상 불일치');
   }],
   ['지시 내용을 초안에 넣고 전송은 보류',async ui=>{
-    await ui.evaluate("window.utterance='지시 실패 원인 확인해 줘';true");
     await ui.click('#open-voice');
     const before=globalThis.uxHub.hits.length;
-    await ui.click('.vc-mic');
+    await ui.evaluate("document.querySelector('#voice-control input').value='지시 실패 원인 확인해 줘';true");
+    await ui.click('#voice-control form button');
     if(globalThis.uxHub.hits.slice(before).some(call=>!call.endsWith('/messages/queued-state'))||!await ui.evaluate("document.getElementById('prompt').value==='실패 원인 확인해 줘'"))throw Error('초안 확인 실패');
+  }],
+  ['Mac에서 키를 해제하면 녹음 중단과 패널 닫기, 기존 초안 보존',async ui=>{
+    await ui.click('#open-voice');
+    await ui.evaluate("window.ctx=new AudioContext();window.voiceStream=ctx.createMediaStreamDestination().stream;navigator.mediaDevices.getUserMedia=async()=>voiceStream;true");
+    await ui.click('.vc-mic');
+    await ui.expectVisible('.vc-cancel');
+    if(await globalThis.uxVoice.configure('')!==200)throw Error('해제 실패');
+    await ui.wait(650);
+    if(!await ui.evaluate("voiceStream.getAudioTracks()[0].readyState==='ended'&&!document.querySelector('#voice-control,#open-voice')&&document.getElementById('prompt').value==='실패 원인 확인해 줘'"))throw Error('해제 후 상태 오류');
+    await ui.expectVisible('#voice-input');
   }]
  ]},
  ...['google','openai'].map(provider=>{

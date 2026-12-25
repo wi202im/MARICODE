@@ -52,7 +52,7 @@ function showVoiceSetting(voice,selected,reason){
   $('voice-key-label').textContent=service.key;
   $('voice-key-link').textContent=service.site+'에서 발급 ↗';
   $('voice-key-link').href=service.link;
-  $('voice-disable').disabled=!live;
+  $('voice-disable').disabled=!configured.length;
   $('voice-key').value='';
   $('voice-key').placeholder=saved?'비워 두면 등록한 키를 사용합니다':'키 붙여넣기';
   $('voice-enable').textContent=live
@@ -61,7 +61,7 @@ function showVoiceSetting(voice,selected,reason){
   $('voice-limit').value=limit;
   status.dataset.error=String(!!reason);
   status.textContent=(reason?(errors[reason]??errors.network)+' ':'')+label+' · 이번 실행 '+used+' / '+limit+'회 사용'+
-    (live?(used>=limit?' · 한도에 도달했습니다.':' · 원격 화면에서 ‘음성 조작’을 다시 여세요.'):'');
+    (live?(used>=limit?' · 한도에 도달했습니다.':' · 원격 화면에서 ‘음성 조작’을 다시 여세요.'):' · 원격에서는 입력창의 받아쓰기만 사용할 수 있습니다.');
 }
 async function configureVoice(enable){
   const input=$('voice-key'),limit=$('voice-limit'),status=$('voice-setting-status'),select=$('voice-provider');

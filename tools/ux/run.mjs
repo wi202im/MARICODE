@@ -46,6 +46,12 @@ const remoteBase='http://localhost:'+app.address().port;
 origins.push(remoteBase);
 globalThis.uxVoice.remote=remoteBase;
 globalThis.uxVoice.local=base;
+globalThis.uxVoice.configure=async key=>{
+ const response=await fetch(base+'/api/environment/voice',{method:'POST',
+   headers:{Origin:base,'Content-Type':'application/json','X-Setup-Nonce':app.setupKey},
+   body:JSON.stringify(key?{provider:'google',key}:{key:''})});
+ return response.status;
+};
 // Scenarios marked localFiles get a server whose sessions run on this Mac in the fixture project,
 // so file reads/saves go through the local checks. Kept separate: it also changes the project list.
 let localBase=null;

@@ -1,5 +1,5 @@
 import {engines,engineName,canSteerSession,canInterruptSession} from './engines.mjs';
-import {setupVoiceInput,browserVoiceAdapter} from './voice-input.mjs';
+import {setupVoiceInput} from './voice-input.mjs';
 import {setupPanelLayout} from './panel-layout.mjs';
 import {cliProfileControls} from './cli-profile-ui.mjs';
 import {supportedChatCommands,chatCommandName,chatCommandSupported} from './command-support.mjs';
@@ -102,14 +102,38 @@ const voiceInput=workspaceLayout?setupVoiceInput({form:$('send-form'),prompt:$('
 const base=()=>`/api/sessions/${sessionId}`;
 
 // Voice controls outlive an individual chat. Only the Mac-verified, versioned module is loaded.
-let voiceView={}, closeVoice;
+let setVoiceActivation=()=>{};
 if(workspaceLayout&&document.body.dataset.remoteVoice==='true'){
   const button=document.createElement('button');
   button.id='open-voice';
   button.type='button';
   button.textContent='음성 조작';
   button.setAttribute('aria-haspopup','dialog');
-  document.querySelector('.topbar-actions').prepend(button);
+  let activation,closeVoice,voiceView={};
+  setVoiceActivation=next=>{
+    if(activation===next)return;
+    activation=next;
+    closeVoice?.();
+    closeVoice=null;
+    voiceView={};
+    if(activation)document.querySelector('.topbar-actions').prepend(button);
+    else button.remove();
+  };
+  function inactive(id){
+    if(!token||activation!==id)return;
+    setVoiceActivation(undefined);
+    notice('음성 조작 설정을 확인할 수 없습니다. 입력창의 마이크로 받아쓰기를 사용할 수 있습니다.');
+  }
+  async function watchActivation(id,signal){
+    try{
+      while(!signal.aborted&&activation===id){
+        const result=await api('/api/voice/watch',{method:'POST',body:{activation:id},
+          signal:AbortSignal.any([signal,AbortSignal.timeout(30000)])});
+        if(!result.active)break;
+      }
+    }catch{/* A lost watch must not leave an unverified panel running. */}
+    if(!signal.aborted)inactive(id);
+  }
 
   function voiceRows(){
     return trialSessions.map(config=>{
@@ -174,19 +198,21 @@ if(workspaceLayout&&document.body.dataset.remoteVoice==='true'){
   }
 
   button.onclick=async()=>{
-    if(!token||button.disabled)return;
+    const id=activation;
+    if(!token||!id||button.disabled)return;
     if(voiceInput?.active){notice('받아쓰기를 먼저 마쳐 주세요.');return;}
     const mine=epoch;
     button.disabled=true;
     button.textContent='준비 중…';
     try{
       const [info]=await Promise.all([api('/api/voice/module',{method:'POST',body:{}}),refreshCatalog()]);
+      if(!info.live||info.activation!==id)return inactive(id);
       const {showVoice}=await loadVoice(info.version);
-      if(mine!==epoch||!token||document.hidden)return;
-      const Recognition=window.SpeechRecognition??window.webkitSpeechRecognition;
+      if(mine!==epoch||!token||document.hidden||id!==activation)return;
+      const watcher=new AbortController();
       closeVoice=showVoice({
         context:()=>epoch,current:()=>sessionId,rows:voiceRows,open:openVoiceTarget,
-        recognizer:Recognition?emit=>browserVoiceAdapter(Recognition,emit):null,
+        closed:()=>{watcher.abort();closeVoice=null;},
         interpret:async(audio,signal)=>{
           const body={requestId:crypto.randomUUID(),version:info.version,activation:info.activation,provider:info.provider,audio};
           try{
@@ -194,6 +220,10 @@ if(workspaceLayout&&document.body.dataset.remoteVoice==='true'){
             info.remaining=remaining;
             return command;
           }catch(error){
+            if(error.reason==='inactive'||error.reason==='access'||error.reason==='quota'){
+              inactive(id);
+              throw error;
+            }
             if(error.status===409)throw Error('사용 설정 또는 버전이 바뀌었거나 명령 처리 중입니다. 잠시 후 음성 조작을 다시 열어 주세요.');
             if(error.status===429){
               info.remaining=0;
@@ -203,8 +233,6 @@ if(workspaceLayout&&document.body.dataset.remoteVoice==='true'){
               info.remaining=error.remaining;
               const name=info.provider==='openai'?'OpenAI':'Google';
               const errors={
-                access:'서버 Mac에서 '+name+' API 키와 모델 접근 권한을 확인해 주세요.',
-                quota:name+' 사용 한도에 도달했습니다. 서버 Mac에서 프로젝트 설정을 확인하세요.',
                 unclear:'명령을 이해하지 못했습니다. 대화 이름이나 번호와 원하는 작업을 말씀해 주세요.',
                 timeout:name+' 응답 시간이 초과됐습니다. 자동으로 다시 보내지 않습니다.'
               };
@@ -214,7 +242,11 @@ if(workspaceLayout&&document.body.dataset.remoteVoice==='true'){
           }
         }
       },info,voiceView);
-    }catch(error){if(mine===epoch)notice(error.message);}
+      void watchActivation(id,watcher.signal);
+    }catch(error){
+      if(error.status===409||error.status===403)inactive(id);
+      else if(mine===epoch&&activation===id)notice(error.message);
+    }
     finally{button.disabled=false;button.textContent='음성 조작';}
   };
 }
@@ -449,7 +481,7 @@ async function stream(authEpoch){
   }
 }
 async function openWorkspace(){
- const auth=token;const config=await api('/config');sessionTerminalEnabled=config.sessionTerminal===true;fileEditEnabled=config.fileEdit===true;if(!auth||token!==auth)return;importHistorySupported=config.claudeImport===true;pairingEnabled=config.pairing===true;if(workspaceLayout)$('pairing-open').hidden=!pairingEnabled;allSessionEntries=config.sessions;trialSessions=config.sessions.filter(s=>!s.hidden);navigationEnabled=!!config.navigation;if($('restore-navigation'))$('restore-navigation').hidden=!navigationEnabled;handoffEnabled=!!config.newHandoff;$('new-handoff').hidden=!handoffEnabled&&!(runnerHandoff=!!config.newTask&&!config.newHandoff);
+ const auth=token;const config=await api('/config');sessionTerminalEnabled=config.sessionTerminal===true;fileEditEnabled=config.fileEdit===true;if(!auth||token!==auth)return;setVoiceActivation(config.voiceActivation);importHistorySupported=config.claudeImport===true;pairingEnabled=config.pairing===true;if(workspaceLayout)$('pairing-open').hidden=!pairingEnabled;allSessionEntries=config.sessions;trialSessions=config.sessions.filter(s=>!s.hidden);navigationEnabled=!!config.navigation;if($('restore-navigation'))$('restore-navigation').hidden=!navigationEnabled;handoffEnabled=!!config.newHandoff;$('new-handoff').hidden=!handoffEnabled&&!(runnerHandoff=!!config.newTask&&!config.newHandoff);
  $('session-select').replaceChildren(...trialSessions.map(s=>{const option=document.createElement('option');option.value=s.id;option.textContent=s.label;return option;}));
  if(!trialSessions.length){
   rememberChat();$('prompt').value='';$('handoff-note').textContent='';attachmentComposer?.clear();
@@ -524,7 +556,7 @@ function refreshDevice(){
  return deviceRefreshing;
 }
 function clearLogin(message,state='login-needed'){
- closeVoice?.();closeVoice=null;voiceView={};
+ setVoiceActivation(undefined);
  voiceInput?.cancel();
  // Only a refused refresh ends the device login; a network failure keeps it for the next reload.
  if(state==='expired'&&!desktopLogin&&readDeviceLogin(deviceStorage)?.refresh){const used=token;void refreshDevice().then(ok=>{if(token!==used&&ok){notice('로그인을 갱신했습니다. 실패한 요청은 다시 보내지 않았으니 결과를 확인한 뒤 다시 시도해 주세요.');beginRecovery();}else if(!ok&&readDeviceLogin(deviceStorage)?.refresh){showConnection('unavailable');}else if(!ok)clearLogin(message,'login-needed');});return;}
@@ -960,6 +992,8 @@ async function refreshCatalog(){
  const mine=++catalogSerial,usedToken=token;catalogBusy=true;renderWorkspace();
  try{
   const config=await api('/config');sessionTerminalEnabled=config.sessionTerminal===true;fileEditEnabled=config.fileEdit===true;
+  if(mine!==catalogSerial||usedToken!==token)return;
+  setVoiceActivation(config.voiceActivation);
   const results=await Promise.allSettled(config.sessions.map(c=>api(`/api/sessions/${c.id}`)));
   if(mine!==catalogSerial||usedToken!==token)return;
   allSessionEntries=config.sessions;trialSessions=config.sessions.filter(s=>!s.hidden);

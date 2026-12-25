@@ -36,12 +36,31 @@ export function createVoiceService(updates,interpret,check){
   const used=new Set();
   const status=()=>({live:!!provider,provider,configured:[...keys.keys()],limit,used:used.size});
 
-  function disable(){
+  const watchers=new Set();
+  function deactivate(){
     revision=randomUUID();
-    checking?.abort();
-    pending?.abort();
-    keys.clear();
     provider=null;
+    pending?.abort();
+    for(const finish of watchers)finish();
+  }
+  function disable(){
+    checking?.abort();
+    keys.clear();
+    deactivate();
+  }
+
+  // Only an open panel waits for revocation. No provider traffic, audio or workspace data.
+  function watch(res,activation){
+    const finish=()=>{
+      clearTimeout(timer);
+      watchers.delete(finish);
+      res.removeListener('close',finish);
+      if(!res.destroyed)res.end(JSON.stringify({active:!!provider&&activation===revision}));
+    };
+    const timer=setTimeout(finish,20000);
+    if(!provider||activation!==revision)return finish();
+    watchers.add(finish);
+    res.once('close',finish);
   }
 
   async function setup(req,res,allowed){
@@ -57,16 +76,18 @@ export function createVoiceService(updates,interpret,check){
     const next=body.provider;
     if(typeof next!=='string'||!Object.hasOwn(engines,next))return reply(400,'format');
     const key=body.key===undefined?keys.get(next):body.key;
-    if(typeof key!=='string'||!engines[next].format.test(key))return reply(400,'format');
     const nextLimit=body.limit===undefined?limit:body.limit;
     if(!Number.isInteger(nextLimit)||nextLimit<1||nextLimit>1000)return reply(400,'limit');
     if(!await allowed()||checking||prior!==revision||res.destroyed)return reply(409,'changed');
+    // No active provider while checking a replacement. Never fall back to the old key on failure.
+    deactivate();
+    if(typeof key!=='string'||!engines[next].format.test(key))return reply(400,'format');
+    const activating=revision;
     const controller=checking=new AbortController();
     res.once('close',()=>controller.abort());
     try{
       await (check??engines[next].check)({provider:next,key,signal:controller.signal});
-      if(!await allowed()||controller.signal.aborted||prior!==revision)return reply(409,'changed');
-      pending?.abort();
+      if(!await allowed()||controller.signal.aborted||activating!==revision)return reply(409,'changed');
       // A recording from a previously opened panel must never be charged to a new key.
       revision=randomUUID();
       keys.set(next,key);
@@ -76,7 +97,10 @@ export function createVoiceService(updates,interpret,check){
     }catch(error){
       if(!res.destroyed){
         if(controller.signal.aborted)reply(409,'changed');
-        else reply(502,failureReason(error));
+        else{
+          if(keys.get(next)===key&&failureReason(error)==='access')keys.delete(next);
+          reply(502,failureReason(error));
+        }
       }
     }finally{checking=null;}
   }
@@ -84,28 +108,33 @@ export function createVoiceService(updates,interpret,check){
   async function serve(req,res,url,authorize){
     const path=url.pathname;
     if(path==='/voice-control.mjs'||path==='/voice-control.css'){
+      if(!provider){res.writeHead(409).end();return;}
       const pkg=await updates.current();
-      if(req.method!=='GET'||url.search!=='?v='+pkg.version){res.writeHead(409).end();return;}
+      if(!provider||req.method!=='GET'||url.search!=='?v='+pkg.version){res.writeHead(409).end();return;}
       const js=path.endsWith('.mjs');
       res.writeHead(200,{'Content-Type':js?'text/javascript; charset=utf-8':'text/css; charset=utf-8'}).end(js?pkg.js:pkg.css);
       return;
     }
     if(req.method!=='POST'||url.search){res.writeHead(405).end();return;}
     const prior=revision;
-    const input=await jsonBody(req,path==='/api/voice/module'?128:1985000);
+    const input=await jsonBody(req,path==='/api/voice/turn'?1985000:128);
     if(!input){res.writeHead(400).end();return;}
     if(!await authorize()||res.destroyed)return;
     res.setHeader('Content-Type','application/json');
+    if(path==='/api/voice/watch')return watch(res,input.activation);
+    const inactive=()=>res.writeHead(409).end(JSON.stringify({reason:'inactive'}));
+    if(!provider||prior!==revision)return inactive();
     if(path==='/api/voice/module'){
       const {version}=await updates.check();
-      res.end(JSON.stringify({version,live:!!provider,provider,failed:updates.failed,activation:provider?revision:undefined,remaining:provider?Math.max(0,limit-used.size):undefined}));
+      if(!provider||prior!==revision)return inactive();
+      res.end(JSON.stringify({version,live:true,provider,failed:updates.failed,activation:revision,remaining:Math.max(0,limit-used.size)}));
       return;
     }
-    if(!provider||prior!==revision){res.writeHead(409).end();return;}
     const engine=engines[provider];
     if(!validTurn(input,engine.rate)){res.writeHead(400).end();return;}
     const pkg=await updates.current();
-    if(input.provider!==provider||prior!==revision||input.activation!==revision||pending||input.version!==pkg.version||used.has(input.requestId)){res.writeHead(409).end();return;}
+    if(input.provider!==provider||prior!==revision||input.activation!==revision)return inactive();
+    if(pending||input.version!==pkg.version||used.has(input.requestId)){res.writeHead(409).end();return;}
     if(used.size>=limit){res.writeHead(429).end(JSON.stringify({reason:'limit'}));return;}
     used.add(input.requestId);
     const controller=pending=new AbortController();
@@ -115,12 +144,18 @@ export function createVoiceService(updates,interpret,check){
       controller.signal.throwIfAborted();
       res.end(JSON.stringify({...command,remaining:Math.max(0,limit-used.size)}));
     }catch(error){
+      const reason=failureReason(error);
+      const stale=controller.signal.aborted||prior!==revision;
+      if(!stale&&(reason==='access'||reason==='quota')){
+        if(reason==='access')keys.delete(provider);
+        deactivate();
+      }
       if(!res.destroyed){
-        if(controller.signal.aborted)res.writeHead(409).end();
-        else res.writeHead(502).end(JSON.stringify({reason:failureReason(error),remaining:Math.max(0,limit-used.size)}));
+        if(stale)inactive();
+        else res.writeHead(502).end(JSON.stringify({reason,remaining:Math.max(0,limit-used.size)}));
       }
     }
     finally{pending=null;}
   }
-  return {serve,setup,disable,status};
+  return {serve,setup,disable,status,get activation(){return provider?revision:undefined;}};
 }

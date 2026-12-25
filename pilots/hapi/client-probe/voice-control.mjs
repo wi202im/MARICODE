@@ -114,22 +114,10 @@ async function recordTurn(signal,ready,rate){
   }finally{release();}
 }
 
-function listenInBrowser(host,signal,ready){
-  return new Promise((resolve,reject)=>{
-    let text='';
-    const adapter=host.recognizer(event=>{
-      if(event.type==='ready')ready(()=>adapter.stop());
-      if(event.type==='result')text=event.text;
-      if(event.type==='end')resolve(text);
-      if(event.type==='error')reject(Error(event.message));
-    });
-    signal.addEventListener('abort',()=>{adapter.abort();reject(signal.reason);},{once:true});
-    adapter.start();
-  });
-}
-
 // A new dialog may load a newer signed module. Only plain view data survives between turns.
 export function showVoice(host,info,memory){
+  const live=voiceMode(info);
+  if(!live)throw Error('음성 조작이 꺼져 있습니다. 입력창의 마이크로 받아쓰기를 사용하세요.');
   const panel=document.createElement('dialog');
   panel.id='voice-control';
   panel.setAttribute('aria-labelledby','voice-heading');
@@ -153,12 +141,10 @@ export function showVoice(host,info,memory){
   const get=selector=>panel.querySelector(selector);
   const status=get('.vc-status'),scope=get('.vc-scope'),mic=get('.vc-mic'),answer=get('.vc-answer');
   const form=get('form'),input=get('input'),list=get('section');
-  const live=voiceMode(info);
-  const available=live?!!(navigator.mediaDevices?.getUserMedia&&window.MediaRecorder&&window.OfflineAudioContext):!!host.recognizer;
-  const label=live?live.label+'로 말하기':'기본 명령 말하기';
-  get('small').textContent=(!available?'이 브라우저는 음성 조작을 지원하지 않습니다. 텍스트로 명령하세요.':live
-    ?'마치면 음성을 '+live.label+'에 전송합니다. API 요금이 발생할 수 있습니다.'
-    :'브라우저가 음성을 외부 서비스에 보낼 수 있습니다. 서버 Mac에서 음성 API를 선택할 수 있습니다.')+' · v'+info.version+(info.failed?' · 업데이트 확인 실패':'');
+  const available=!!(navigator.mediaDevices?.getUserMedia&&window.MediaRecorder&&window.OfflineAudioContext);
+  const label=live.label+'로 말하기';
+  get('small').textContent=(!available?'이 브라우저는 음성 조작을 지원하지 않습니다. 텍스트로 명령하세요.'
+    :'마치면 음성을 '+live.label+'에 전송합니다. API 요금이 발생할 수 있습니다.')+' · v'+info.version+(info.failed?' · 업데이트 확인 실패':'');
   const discard=get('.vc-cancel');
   let turn=null,finishRecording,timer,tick,pending,recording=false;
   function clearTimers(){
@@ -169,10 +155,10 @@ export function showVoice(host,info,memory){
     const listening=!!finishRecording;
     for(const button of panel.querySelectorAll('section button,.vc-filters button,form button,input'))button.disabled=!!turn;
     discard.hidden=!recording;
-    const capped=live&&info.remaining===0;
+    const capped=info.remaining===0;
     mic.disabled=capped||!!turn&&!listening;
     mic.hidden=!available;
-    const count=live&&Number.isInteger(info.remaining)?' · '+info.remaining+'회 남음':'';
+    const count=Number.isInteger(info.remaining)?' · '+info.remaining+'회 남음':'';
     mic.textContent=listening?'명령 마치기':capped?'한도 도달 · 텍스트 명령 가능':label+count;
     mic.setAttribute('aria-pressed',String(listening));
   }
@@ -213,6 +199,7 @@ export function showVoice(host,info,memory){
     document.removeEventListener('visibilitychange',background);
     panel.close();
     panel.remove();
+    host.closed?.();
   }
   function background(){if(document.hidden)close();}
   async function run(command){
@@ -265,7 +252,7 @@ export function showVoice(host,info,memory){
       function ready(stop){
         if(signal.aborted)return;
         const deadline=performance.now()+30000;
-        status.textContent=live?'듣고 있습니다. 30초 안에 마치면 전송합니다.':'듣고 있습니다. 말을 마치면 아래 버튼을 누르세요.';
+        status.textContent='듣고 있습니다. 30초 안에 마치면 전송합니다.';
         finishRecording=()=>{
           clearTimers();
           finishRecording=null;
@@ -273,31 +260,23 @@ export function showVoice(host,info,memory){
           status.textContent='명령을 해석하고 있습니다…';
           stop();
         };
-        timer=setTimeout(()=>{
-          if(live)discardRecording('30초가 지나 전송하지 않았습니다. 짧게 다시 말씀해 주세요.');
-          else finishRecording?.();
-        },30000);
+        timer=setTimeout(()=>discardRecording('30초가 지나 전송하지 않았습니다. 짧게 다시 말씀해 주세요.'),30000);
         controls();
         const tickLabel=()=>{mic.textContent='명령 마치기 · '+Math.max(0,Math.ceil((deadline-performance.now())/1000))+'초';};
         tickLabel();
         tick=setInterval(tickLabel,500);
       }
-      if(live){
-        let audio;
-        try{audio=await recordTurn(signal,ready,live.rate);}
-        catch(error){
-          if(error instanceof RecordingError)throw error;
-          if(error.name==='NotAllowedError')throw Error('이 사이트의 마이크 사용을 허용한 뒤 다시 눌러 주세요.');
-          if(error.name==='NotFoundError')throw Error('마이크를 찾지 못했습니다. 기기 연결을 확인해 주세요.');
-          throw Error('녹음을 마치지 못했습니다. 마이크 사용 상태를 확인해 주세요.');
-        }
-        signal.throwIfAborted();
-        if(host.context()!==context)throw Error('작업 화면이 바뀌어 녹음을 취소했습니다.');
-        return host.interpret(audio,signal);
+      let audio;
+      try{audio=await recordTurn(signal,ready,live.rate);}
+      catch(error){
+        if(error instanceof RecordingError)throw error;
+        if(error.name==='NotAllowedError')throw Error('이 사이트의 마이크 사용을 허용한 뒤 다시 눌러 주세요.');
+        if(error.name==='NotFoundError')throw Error('마이크를 찾지 못했습니다. 기기 연결을 확인해 주세요.');
+        throw Error('녹음을 마치지 못했습니다. 마이크 사용 상태를 확인해 주세요.');
       }
-      const text=await listenInBrowser(host,signal,ready);
-      input.value=text;
-      return parseCommand(text);
+      signal.throwIfAborted();
+      if(host.context()!==context)throw Error('작업 화면이 바뀌어 녹음을 취소했습니다.');
+      return host.interpret(audio,signal);
     });
   };
   const filters=['all','working','approval'];

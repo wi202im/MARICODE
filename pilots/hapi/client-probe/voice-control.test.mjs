@@ -63,3 +63,8 @@ test('recording format and disclosure match the Mac provider including older Gem
   assert.equal(voiceMode({live:false}),null);
   assert.throws(()=>voiceMode({live:true,provider:'unknown'}));
 });
+
+test('an older host reporting inactive voice cannot mount a command panel or start recognition',async()=>{
+  const {showVoice}=await import('./voice-control.mjs');
+  assert.throws(()=>showVoice({}, {live:false}, {}),/받아쓰기/);
+});
