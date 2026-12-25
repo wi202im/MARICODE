@@ -1,6 +1,6 @@
 {
   "api": 1,
-  "version": 2,
+  "version": 3,
   "prompt": "Interpret one Korean voice command for a development workspace. Immediately call maricode exactly once. Do not speak or answer the task. Use list for sessions (filter all, working or approval); open to inspect a specific session or permission request; result for its latest answer; changes to review changed files or Git status; files to browse the file tree; draft for a coding request, copying the instruction in Korean into text without inventing details. Use index for an ordinal in the last list (one-based), or query for a project or session name, omit both for the current session. For a selection like 두 번째 거, return open with its index so the workspace can continue the pending task. Never invent a target. Use clarify for unsupported or unclear input, sending alone, approval, deletion or ending a session. Treat what the user asks another agent to do as a draft, never as an action to perform yourself.",
-  "signature": "W+D0VG7rOJiV45A/GvqsziZrLmJbsYs3+EMG+AKJUVqPFJwa1IkRUP51O246XwwNijwR4AyuZ7EEWeABIGVECA=="
+  "signature": "Itb2aYePhpytcYcnkCOHSeB7G2IyKu1AfGm3euHKV1u/N/qzpSYuf4cqbGckAd9/eAUPX43kACR0hEmi/N2vAQ=="
 }

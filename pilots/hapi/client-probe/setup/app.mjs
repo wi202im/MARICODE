@@ -13,7 +13,7 @@ async function load(){if(!setupKey)throw Error('이 설정 화면은 Mac 앱 메
  $('voice-settings').hidden=!state.roles.server;
  $('voice-needs-server').hidden=state.roles.server;
  $('voice-key').value='';
- showVoiceSetting(state.voice);
+ showVoiceSetting(state.voice,state.voice.provider??'google');
  for(const link of document.querySelectorAll('.page-nav a')){link.hidden=link.getAttribute('href')==='/workspace'&&!state.roles.local;}
  $('summary').textContent=`이 Mac에서 작업${state.roles.server?' · 다른 기기 접속 허용':''} · 설정 버전 ${state.revision}`;
  $('continue').hidden=!state.roles.local;$('next').textContent=state.roles.server&&!state.remoteEndpointConfigured?'아직 접속 주소가 없습니다. 이 설정만으로 포트나 서비스를 공개하지 않습니다. 작업 공간 왼쪽 아래 메뉴의 ‘다른 기기 연결’에서 주소를 등록하세요.':'';
@@ -24,51 +24,73 @@ $('roles').onsubmit=e=>{e.preventDefault();const roles=chosen();action(async()=>
 $('reload').onclick=()=>action(async()=>{await load();$('status').textContent='서버에 저장된 설정을 불러왔습니다.';});
 action(load);
 
-function showVoiceSetting(voice,reason){
-  const {live,used,limit}=voice;
+const voiceServices={
+  google:{name:'Google Gemini Live',key:'Gemini API 키',link:'https://aistudio.google.com/apikey',site:'Google AI Studio'},
+  openai:{name:'OpenAI GPT Realtime',key:'OpenAI API 키',link:'https://platform.openai.com/api-keys',site:'OpenAI Platform'}
+};
+function showVoiceSetting(voice,selected,reason){
+  state.voice=voice;
+  const {live,used,limit,provider,configured}=voice;
+  const service=voiceServices[selected],saved=configured.includes(selected);
   const status=$('voice-setting-status');
   const errors={
     limit:'한도는 1~1,000 사이의 정수로 입력하세요.',
-    format:'Google AI Studio에서 발급한 키 전체를 입력하세요.',
-    access:'키 또는 Live 모델 접근 권한을 확인하세요.',
-    quota:'Google 프로젝트의 사용 한도와 결제 설정을 확인하세요.',
+    format:service.site+'에서 발급한 키인지 확인하세요.',
+    access:service.name+' 키 또는 모델 접근 권한을 확인하세요.',
+    quota:service.site+'의 사용 한도와 결제 설정을 확인하세요.',
     changed:'설정이 바뀌었습니다. 저장 상태를 다시 확인하세요.',
-    timeout:'Google 연결 시간이 초과됐습니다.',
-    network:'Google 연결에 실패했습니다. 네트워크와 API 키를 확인하세요.'
+    timeout:service.name+' 연결 시간이 초과됐습니다.',
+    network:service.name+' 연결에 실패했습니다. 네트워크와 API 키를 확인하세요.'
   };
-  const label=live?'켜짐':'꺼짐';
+  const label=live?voiceServices[provider].name+' 사용 중':'꺼짐';
   $('voice-badge').textContent=label;
+  $('voice-provider').value=selected;
+  for(const option of $('voice-provider').options){
+    option.textContent=voiceServices[option.value].name+
+      (provider===option.value?' · 사용 중':configured.includes(option.value)?' · 키 등록됨':'');
+  }
+  $('voice-key-label').textContent=service.key;
+  $('voice-key-link').textContent=service.site+'에서 발급 ↗';
+  $('voice-key-link').href=service.link;
   $('voice-disable').disabled=!live;
-  $('voice-key').placeholder=live?'키 또는 한도를 변경하려면 키를 다시 입력하세요':'키 붙여넣기';
-  $('voice-enable').textContent=live?'연결 확인 후 변경':'연결 확인 후 켜기';
+  $('voice-key').value='';
+  $('voice-key').placeholder=saved?'비워 두면 등록한 키를 사용합니다':'키 붙여넣기';
+  $('voice-enable').textContent=live
+    ?provider===selected?'연결 확인 후 변경':'연결 확인 후 전환'
+    :'연결 확인 후 켜기';
   $('voice-limit').value=limit;
   status.dataset.error=String(!!reason);
   status.textContent=(reason?(errors[reason]??errors.network)+' ':'')+label+' · 이번 실행 '+used+' / '+limit+'회 사용'+
     (live?(used>=limit?' · 한도에 도달했습니다.':' · 원격 화면에서 ‘음성 조작’을 다시 여세요.'):'');
 }
 async function configureVoice(enable){
-  const input=$('voice-key'),limit=$('voice-limit'),status=$('voice-setting-status');
-  const key=enable?input.value.trim():'';
-  if(enable&&!key){status.textContent='Gemini API 키를 입력하세요.';input.focus();return;}
+  const input=$('voice-key'),limit=$('voice-limit'),status=$('voice-setting-status'),select=$('voice-provider');
+  const key=input.value.trim(),provider=select.value;
+  if(enable&&!key&&!state.voice.configured.includes(provider)){
+    status.textContent=voiceServices[provider].key+'를 입력하세요.';
+    input.focus();
+    return;
+  }
   if(enable&&!limit.reportValidity())return;
   input.value='';
   status.dataset.error='false';
-  status.textContent=enable?'Google Gemini Live에 연결하는 중…':'키를 지우는 중…';
-  input.disabled=limit.disabled=$('voice-disable').disabled=$('voice-enable').disabled=true;
+  status.textContent=enable?voiceServices[provider].name+'에 연결하는 중…':'모든 키를 지우는 중…';
+  select.disabled=input.disabled=limit.disabled=$('voice-disable').disabled=$('voice-enable').disabled=true;
   try{
     const result=await fetch('/api/environment/voice',{
       method:'POST',headers:{'Content-Type':'application/json','X-Setup-Nonce':setupKey},
-      body:JSON.stringify(enable?{key,limit:limit.valueAsNumber}:{key:''}),signal:AbortSignal.timeout(13000)
+      body:JSON.stringify(enable?{provider,key:key||undefined,limit:limit.valueAsNumber}:{key:''}),signal:AbortSignal.timeout(13000)
     });
     const voice=await result.json();
     if(typeof voice.live!=='boolean'||(!result.ok&&!voice.reason))throw Error();
-    showVoiceSetting(voice,voice.reason);
+    showVoiceSetting(voice,provider,voice.reason);
   }catch{
     status.textContent='적용 여부를 확인하지 못했습니다. ‘저장 상태 다시 확인’을 눌러 주세요.';
     status.dataset.error='true';
     $('voice-disable').disabled=false;
-  }finally{input.disabled=limit.disabled=$('voice-enable').disabled=false;}
+  }finally{select.disabled=input.disabled=limit.disabled=$('voice-enable').disabled=false;}
 }
+$('voice-provider').onchange=event=>showVoiceSetting(state.voice,event.target.value);
 $('voice-enable').onclick=()=>action(()=>configureVoice(true));
 $('voice-disable').onclick=()=>action(()=>configureVoice(false));
 $('remote-voice').addEventListener('toggle',()=>{

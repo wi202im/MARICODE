@@ -188,7 +188,7 @@ if(workspaceLayout&&document.body.dataset.remoteVoice==='true'){
         context:()=>epoch,current:()=>sessionId,rows:voiceRows,open:openVoiceTarget,
         recognizer:Recognition?emit=>browserVoiceAdapter(Recognition,emit):null,
         interpret:async(audio,signal)=>{
-          const body={requestId:crypto.randomUUID(),version:info.version,activation:info.activation,audio};
+          const body={requestId:crypto.randomUUID(),version:info.version,activation:info.activation,provider:info.provider,audio};
           try{
             const {remaining,...command}=await api('/api/voice/turn',{method:'POST',body,signal:AbortSignal.any([signal,AbortSignal.timeout(25000)])});
             info.remaining=remaining;
@@ -201,13 +201,14 @@ if(workspaceLayout&&document.body.dataset.remoteVoice==='true'){
             }
             if(error.status===502){
               info.remaining=error.remaining;
+              const name=info.provider==='openai'?'OpenAI':'Google';
               const errors={
-                access:'서버 Mac에서 Gemini API 키와 모델 접근 권한을 확인해 주세요.',
-                quota:'Google 사용 한도에 도달했습니다. 서버 Mac에서 프로젝트 설정을 확인하세요.',
+                access:'서버 Mac에서 '+name+' API 키와 모델 접근 권한을 확인해 주세요.',
+                quota:name+' 사용 한도에 도달했습니다. 서버 Mac에서 프로젝트 설정을 확인하세요.',
                 unclear:'명령을 이해하지 못했습니다. 대화 이름이나 번호와 원하는 작업을 말씀해 주세요.',
-                timeout:'Gemini Live 응답 시간이 초과됐습니다. 자동으로 다시 보내지 않습니다.'
+                timeout:name+' 응답 시간이 초과됐습니다. 자동으로 다시 보내지 않습니다.'
               };
-              throw Error(errors[error.reason]??'서버 Mac과 Gemini Live의 연결을 확인해 주세요. 자동으로 다시 보내지 않습니다.');
+              throw Error(errors[error.reason]??'서버 Mac과 '+name+'의 연결을 확인해 주세요. 자동으로 다시 보내지 않습니다.');
             }
             throw error;
           }

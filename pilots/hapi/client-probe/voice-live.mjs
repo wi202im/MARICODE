@@ -1,7 +1,7 @@
 const endpoint='wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
 const actions=['list','open','result','changes','files','draft','clarify'];
 const filters=['all','working','approval'];
-const properties={
+export const commandProperties={
   action:{type:'STRING',enum:actions},
   filter:{type:'STRING',enum:filters},
   index:{type:'INTEGER',description:'One-based position in the last displayed list'},
@@ -10,7 +10,7 @@ const properties={
 };
 
 export function validCommand(value){
-  if(!value||!actions.includes(value.action)||Object.keys(value).some(key=>!Object.hasOwn(properties,key)))return false;
+  if(!value||!actions.includes(value.action)||Object.keys(value).some(key=>!Object.hasOwn(commandProperties,key)))return false;
   if(value.filter!==undefined&&(!filters.includes(value.filter)||value.action!=='list'))return false;
   if(value.index!==undefined&&(!Number.isSafeInteger(value.index)||value.index<1||value.query!==undefined))return false;
   if(value.query!==undefined&&(typeof value.query!=='string'||!value.query.trim()||value.query.length>150))return false;
@@ -65,7 +65,7 @@ function liveSession({key,audio,prompt,signal,checking,connect=(url,options)=>ne
         ...(checking?{}:{systemInstruction:{parts:[{text:prompt}]}}),
         tools:[{functionDeclarations:[{
           name:'maricode',description:'Propose one workspace command for local review.',
-          parameters:{type:'OBJECT',properties,required:['action']}
+          parameters:{type:'OBJECT',properties:commandProperties,required:['action']}
         }]}]
       }});
     };

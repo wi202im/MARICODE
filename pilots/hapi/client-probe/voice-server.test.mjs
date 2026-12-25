@@ -36,7 +36,7 @@ test('voice setup is Mac-only, remote turns need authorization and payment opt-i
   const mac={'X-Setup-Nonce':app.setupKey};
   const auth={Authorization:'Bearer synthetic'};
   const setup='/api/environment/voice';
-  const key={key:'synthetic-only-for-mock-gemini',limit:1};
+  const key={provider:'google',key:'synthetic-only-for-mock-gemini',limit:1};
   assert.equal((await post(remote+setup,key,mac)).status,403);
   assert.equal((await post(local+setup,key)).status,403);
   const forwarded={'x-forwarded-for':'192.0.2.2'};
@@ -52,11 +52,11 @@ test('voice setup is Mac-only, remote turns need authorization and payment opt-i
   assert.equal((await post(route,turn,auth)).status,409);
   assert.equal((await post(local+setup,{...key,limit:0},mac)).status,400);
   assert.equal(checks,0);
-  const denied={key:'synthetic-denied-request'};
+  const denied={provider:'google',key:'synthetic-denied-request'};
   const rejected=await post(local+setup,denied,mac);
   assert.equal(rejected.status,502);
-  assert.deepEqual(await rejected.json(),{reason:'access',live:false,used:0,limit:50});
-  assert.deepEqual(await (await post(local+setup,key,mac)).json(),{live:true,used:0,limit:1});
+  assert.deepEqual(await rejected.json(),{reason:'access',live:false,used:0,limit:50,configured:[],provider:null});
+  assert.deepEqual(await (await post(local+setup,key,mac)).json(),{live:true,used:0,limit:1,configured:['google'],provider:'google'});
   assert.equal((await (await post(local+setup,denied,mac)).json()).live,true);
   assert.equal(checks,3);
   assert.equal((await post(route,turn)).status,401);
@@ -64,9 +64,10 @@ test('voice setup is Mac-only, remote turns need authorization and payment opt-i
   assert.equal((await post(route,{...turn,audio:'x'},auth)).status,400);
   const info=await (await post(remote+'/api/voice/module',{},auth)).json();
   assert.equal(typeof info.activation,'string');
-  assert.deepEqual(info,{live:true,version,failed:false,remaining:1,activation:info.activation});
+  assert.deepEqual(info,{live:true,version,failed:false,remaining:1,activation:info.activation,provider:'google'});
   assert.equal((await post(route,turn,auth)).status,409);
   turn.activation=info.activation;
+  turn.provider=info.provider;
   assert.equal((await post(local+setup,key,mac)).status,200);
   assert.equal((await post(route,turn,auth)).status,409);
   assert.equal(calls,0);
@@ -79,9 +80,9 @@ test('voice setup is Mac-only, remote turns need authorization and payment opt-i
   const another={...turn,requestId:crypto.randomUUID()};
   assert.equal((await post(route,another,auth)).status,429);
   const state=await (await fetch(local+'/api/environment',{headers:mac})).json();
-  assert.deepEqual(state.voice,{live:true,limit:1,used:1});
+  assert.deepEqual(state.voice,{live:true,limit:1,used:1,configured:['google'],provider:'google'});
   assert.equal(JSON.stringify(state).includes(key.key),false);
-  assert.deepEqual(await (await post(local+setup,{key:''},mac)).json(),{live:false,used:1,limit:1});
+  assert.deepEqual(await (await post(local+setup,{key:''},mac)).json(),{live:false,used:1,limit:1,configured:[],provider:null});
   const started=Promise.withResolvers(),release=Promise.withResolvers();
   checkGate=async()=>{started.resolve();await release.promise;};
   const delayed=post(local+setup,key,mac);
@@ -101,4 +102,60 @@ test('voice setup is Mac-only, remote turns need authorization and payment opt-i
   assert.equal((await post(route,another,auth)).status,409);
   assert.equal((await post(route,{...another,requestId:crypto.randomUUID()},auth)).status,429);
   assert.equal(calls,2);
+});
+
+test('only the Mac selects a verified provider, old panels are invalidated and errors never switch keys',async t=>{
+  const {createVoiceService}=await import('./voice-server.mjs');
+  const checks=[],turns=[];
+  const service=createVoiceService(createVoiceUpdates(),async({provider,key})=>{
+    turns.push([provider,key]);
+    if(provider==='openai')throw Object.assign(Error('sensitive'),{reason:'quota'});
+    return {action:'list'};
+  },async({provider,key})=>{
+    checks.push([provider,key]);
+    if(key.endsWith('denied'))throw Error('denied');
+  });
+  const server=http.createServer((req,res)=>{
+    if(req.url==='/setup')return service.setup(req,res,async()=>true);
+    return service.serve(req,res,new URL(req.url,'http://localhost'),async()=>true);
+  });
+  await new Promise(done=>server.listen(0,'127.0.0.1',done));
+  t.after(()=>{server.closeAllConnections();server.close();});
+  const post=(path,body)=>fetch('http://127.0.0.1:'+server.address().port+path,{method:'POST',body:JSON.stringify(body)});
+  const setup=body=>post('/setup',body);
+  const info=async()=>await (await post('/api/voice/module',{})).json();
+  const google='synthetic-only-for-google',openai='sk-synthetic-only-for-openai';
+  const turn=(panel,provider=panel.provider)=>post('/api/voice/turn',{provider,activation:panel.activation,
+    version:panel.version,requestId:crypto.randomUUID(),audio:Buffer.alloc(24000).toString('base64')});
+  for(const body of [{provider:'other',key:google},{provider:'google',key:openai},
+    {provider:'openai',key:google},{provider:'openai',key:'sk-short'},{provider:'openai'}]){
+    assert.equal((await setup(body)).status,400);
+  }
+  assert.equal(checks.length,0);
+  await setup({provider:'google',key:google});
+  const first=await info();
+  assert.equal(first.provider,'google');
+  assert.equal((await setup({provider:'openai',key:openai+'-denied'})).status,502);
+  assert.equal((await info()).activation,first.activation);
+  const enabled=await (await setup({provider:'openai',key:openai})).json();
+  assert.deepEqual(enabled.configured,['google','openai']);
+  assert.equal(JSON.stringify(enabled).includes(openai),false);
+  const second=await info();
+  assert.equal(second.provider,'openai');
+  assert.equal(second.configured,undefined);
+  assert.equal((await turn(first)).status,409);
+  assert.equal((await turn(second,'google')).status,409);
+  assert.equal((await turn(second)).status,502);
+  assert.deepEqual(turns,[['openai',openai]]);
+  assert.equal((await info()).provider,'openai');
+  await setup({provider:'google'});
+  assert.deepEqual(checks.at(-1),['google',google]);
+  const third=await info();
+  assert.equal(third.remaining,49);
+  assert.equal((await turn(third)).status,200);
+  assert.deepEqual(turns.at(-1),['google',google]);
+  const cleared=await (await setup({key:''})).json();
+  assert.deepEqual(cleared.configured,[]);
+  for(const provider of ['google','openai'])assert.equal((await setup({provider})).status,400);
+  assert.equal((await info()).live,false);
 });

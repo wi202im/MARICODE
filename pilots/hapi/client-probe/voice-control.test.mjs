@@ -54,3 +54,12 @@ test('choosing from ambiguous results retains the original task only for a plain
   assert.deepEqual(chooseTarget({action:'open',query:'회귀'},draft),{action:'open',query:'회귀'});
   assert.deepEqual(parseCommand('두 번째 거'),{action:'open',index:2});
 });
+
+test('recording format and disclosure match the Mac provider including older Gemini-only hosts',async()=>{
+  const {voiceMode}=await import('./voice-control.mjs');
+  assert.deepEqual(voiceMode({live:true}),{rate:16000,label:'Google Gemini Live'});
+  assert.deepEqual(voiceMode({live:true,provider:'google'}),voiceMode({live:true}));
+  assert.deepEqual(voiceMode({live:true,provider:'openai'}),{rate:24000,label:'OpenAI GPT Realtime'});
+  assert.equal(voiceMode({live:false}),null);
+  assert.throws(()=>voiceMode({live:true,provider:'unknown'}));
+});

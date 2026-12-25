@@ -64,7 +64,7 @@ export function pcm16(samples){
   return btoa(binary);
 }
 
-// Ignore silence and isolated clicks. Even a short syllable passes at 16 kHz.
+// Ignore silence and isolated clicks before sending a clip.
 export function hasAudio(samples){
   let audible=0;
   for(const sample of samples)if(Math.abs(sample)>0.001&&++audible>=160)return true;
@@ -73,7 +73,14 @@ export function hasAudio(samples){
 
 class RecordingError extends Error {}
 
-async function recordTurn(signal,ready){
+export function voiceMode(info){
+  if(!info.live)return null;
+  if(info.provider==='openai')return {rate:24000,label:'OpenAI GPT Realtime'};
+  if(info.provider===undefined||info.provider==='google')return {rate:16000,label:'Google Gemini Live'};
+  throw Error('지원하지 않는 음성 서비스입니다. Mac 앱을 업데이트하세요.');
+}
+
+async function recordTurn(signal,ready,rate){
   const stream=await navigator.mediaDevices.getUserMedia({audio:true});
   const release=()=>stream.getTracks().forEach(track=>track.stop());
   try{
@@ -98,7 +105,7 @@ async function recordTurn(signal,ready){
     release();
     signal.throwIfAborted();
     if(!confirmed)throw new RecordingError('녹음이 중단되어 전송하지 않았습니다.');
-    const decoder=new OfflineAudioContext(1,1,16000);
+    const decoder=new OfflineAudioContext(1,1,rate);
     const decoded=await decoder.decodeAudioData(await new Blob(parts).arrayBuffer());
     if(decoded.duration<0.25||decoded.duration>31)throw new RecordingError('한 번에 0.25초 이상, 30초 이내로 말씀해 주세요.');
     const samples=decoded.getChannelData(0);
@@ -146,12 +153,12 @@ export function showVoice(host,info,memory){
   const get=selector=>panel.querySelector(selector);
   const status=get('.vc-status'),scope=get('.vc-scope'),mic=get('.vc-mic'),answer=get('.vc-answer');
   const form=get('form'),input=get('input'),list=get('section');
-  const live=info.live;
+  const live=voiceMode(info);
   const available=live?!!(navigator.mediaDevices?.getUserMedia&&window.MediaRecorder&&window.OfflineAudioContext):!!host.recognizer;
-  const label=live?'Gemini Live로 말하기':'기본 명령 말하기';
+  const label=live?live.label+'로 말하기':'기본 명령 말하기';
   get('small').textContent=(!available?'이 브라우저는 음성 조작을 지원하지 않습니다. 텍스트로 명령하세요.':live
-    ?'마치면 음성을 Google Gemini Live에 전송합니다. API 요금이 발생할 수 있습니다.'
-    :'브라우저가 음성을 외부 서비스에 보낼 수 있습니다. Gemini Live는 서버 Mac 설정에서 켜세요.')+' · v'+info.version+(info.failed?' · 업데이트 확인 실패':'');
+    ?'마치면 음성을 '+live.label+'에 전송합니다. API 요금이 발생할 수 있습니다.'
+    :'브라우저가 음성을 외부 서비스에 보낼 수 있습니다. 서버 Mac에서 음성 API를 선택할 수 있습니다.')+' · v'+info.version+(info.failed?' · 업데이트 확인 실패':'');
   const discard=get('.vc-cancel');
   let turn=null,finishRecording,timer,tick,pending,recording=false;
   function clearTimers(){
@@ -277,7 +284,7 @@ export function showVoice(host,info,memory){
       }
       if(live){
         let audio;
-        try{audio=await recordTurn(signal,ready);}
+        try{audio=await recordTurn(signal,ready,live.rate);}
         catch(error){
           if(error instanceof RecordingError)throw error;
           if(error.name==='NotAllowedError')throw Error('이 사이트의 마이크 사용을 허용한 뒤 다시 눌러 주세요.');

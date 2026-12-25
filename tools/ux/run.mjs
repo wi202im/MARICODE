@@ -29,11 +29,12 @@ const environmentPath=join(temp,'environment.json');await createEnvironment(envi
 const deviceLogins=globalThis.uxDeviceLogins=createDeviceLogins({path:join(temp,'device-logins.json'),authenticate:async()=>`${b64({alg:'none'})}.${b64({exp:Math.floor(Date.now()/1000)+3600,n:Math.random()})}.x`});
 const origins=[];
 const voiceMock=globalThis.uxVoice={turns:0};
-const voiceCheck=async({key})=>{
- if(key!=='synthetic-live-test')throw Object.assign(Error('mock rejection'),{reason:'access'});
+const voiceCheck=async({key,provider})=>{
+ if(key!==(provider==='openai'?'sk-synthetic-only-for-openai':'synthetic-live-test'))throw Object.assign(Error('mock rejection'),{reason:'access'});
 };
-const voiceInterpret=async({audio})=>{
+const voiceInterpret=async({audio,provider})=>{
  voiceMock.turns++;
+ voiceMock.provider=provider;
  if(Buffer.from(audio,'base64').length<8000)throw Error('short recording');
  return {action:'list',filter:'working'};
 };
