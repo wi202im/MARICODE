@@ -69,3 +69,14 @@ test('Live check sanitizes provider failures, times out and never retries',async
     assert.equal(count,1);
   }
 });
+
+test('Gemini interprets typed commands as a single user turn, without audio frames',async()=>{
+  const frames=[],ws={send:s=>frames.push(JSON.parse(s)),close(){}};
+  const result=interpretAudio({key:'mock',text:'일 끝난 내용 알려줘',prompt:'test',connect:()=>ws});
+  ws.onopen();
+  ws.onmessage({data:'{"setupComplete":{}}'});
+  ws.onmessage({data:JSON.stringify({toolCall:{functionCalls:[{name:'maricode',args:{action:'result'}}]}})});
+  assert.deepEqual(await result,{action:'result'});
+  assert.deepEqual(frames[1],{clientContent:{turns:[{role:'user',parts:[{text:'일 끝난 내용 알려줘'}]}],turnComplete:true}});
+  assert.equal(frames.length,2);
+});

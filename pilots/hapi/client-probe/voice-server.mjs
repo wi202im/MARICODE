@@ -1,8 +1,9 @@
 import {randomUUID} from 'node:crypto';
 import {checkLive,interpretAudio} from './voice-live.mjs';
+import {createVoiceCodex} from './voice-codex.mjs';
 import {checkRealtime,interpretRealtime} from './voice-openai.mjs';
 
-const engines={
+const audioEngines={
   google:{check:checkLive,interpret:interpretAudio,rate:16000,format:/^(?!sk-)[A-Za-z0-9_.-]{16,256}$/},
   openai:{check:checkRealtime,interpret:interpretRealtime,rate:24000,format:/^sk-[A-Za-z0-9_.-]{16,500}$/}
 };
@@ -19,6 +20,9 @@ async function jsonBody(req,limit){
 
 function validTurn(input,rate){
   if(!input||typeof input.requestId!=='string'||!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(input.requestId))return false;
+  if(Object.keys(input).some(k=>!['requestId','version','activation','provider','audio','text'].includes(k)))return false;
+  if(input.text!==undefined)return input.audio===undefined&&typeof input.text==='string'&&input.text.length<=4000&&!!input.text.trim();
+  if(!rate)return false;
   const audio=input.audio;
   if(typeof audio!=='string'||audio.length%4!==0)return false;
   const size=Buffer.byteLength(audio,'base64');
@@ -29,7 +33,8 @@ function failureReason(error){
   return ['quota','access','timeout','unclear'].includes(error?.reason)?error.reason:'network';
 }
 
-export function createVoiceService(updates,interpret,check){
+export function createVoiceService(updates,interpret,check,accountConfig){
+  const engines={...audioEngines,codex:createVoiceCodex(accountConfig)};
   const keys=new Map();
   let provider=null,limit=50,pending=null,checking=null,revision=randomUUID();
   // Per server process, shared by all devices. Switching keys cannot replenish the budget.
@@ -81,7 +86,7 @@ export function createVoiceService(updates,interpret,check){
     if(!await allowed()||checking||prior!==revision||res.destroyed)return reply(409,'changed');
     // No active provider while checking a replacement. Never fall back to the old key on failure.
     deactivate();
-    if(typeof key!=='string'||!engines[next].format.test(key))return reply(400,'format');
+    if(next==='codex'?key!==undefined:typeof key!=='string'||!engines[next].format.test(key))return reply(400,'format');
     const activating=revision;
     const controller=checking=new AbortController();
     res.once('close',()=>controller.abort());
@@ -90,7 +95,7 @@ export function createVoiceService(updates,interpret,check){
       if(!await allowed()||controller.signal.aborted||activating!==revision)return reply(409,'changed');
       // A recording from a previously opened panel must never be charged to a new key.
       revision=randomUUID();
-      keys.set(next,key);
+      if(next!=='codex')keys.set(next,key);
       provider=next;
       limit=nextLimit;
       reply(200);
@@ -105,11 +110,11 @@ export function createVoiceService(updates,interpret,check){
     }finally{checking=null;}
   }
 
-  async function serve(req,res,url,authorize){
+  async function serve(req,res,url,authorize,assets=updates){
     const path=url.pathname;
     if(path==='/voice-control.mjs'||path==='/voice-control.css'){
       if(!provider){res.writeHead(409).end();return;}
-      const pkg=await updates.current();
+      const pkg=await assets.current();
       if(!provider||req.method!=='GET'||url.search!=='?v='+pkg.version){res.writeHead(409).end();return;}
       const js=path.endsWith('.mjs');
       res.writeHead(200,{'Content-Type':js?'text/javascript; charset=utf-8':'text/css; charset=utf-8'}).end(js?pkg.js:pkg.css);
@@ -117,7 +122,7 @@ export function createVoiceService(updates,interpret,check){
     }
     if(req.method!=='POST'||url.search){res.writeHead(405).end();return;}
     const prior=revision;
-    const input=await jsonBody(req,path==='/api/voice/turn'?1985000:128);
+    const input=await jsonBody(req,path==='/api/voice/turn'?(provider==='codex'?26000:1985000):128);
     if(!input){res.writeHead(400).end();return;}
     if(!await authorize()||res.destroyed)return;
     res.setHeader('Content-Type','application/json');
@@ -125,14 +130,14 @@ export function createVoiceService(updates,interpret,check){
     const inactive=()=>res.writeHead(409).end(JSON.stringify({reason:'inactive'}));
     if(!provider||prior!==revision)return inactive();
     if(path==='/api/voice/module'){
-      const {version}=await updates.check();
+      const {version}=await assets.check();
       if(!provider||prior!==revision)return inactive();
-      res.end(JSON.stringify({version,live:true,provider,failed:updates.failed,activation:revision,remaining:Math.max(0,limit-used.size)}));
+      res.end(JSON.stringify({version,live:true,provider,failed:assets.failed,activation:revision,remaining:Math.max(0,limit-used.size)}));
       return;
     }
     const engine=engines[provider];
     if(!validTurn(input,engine.rate)){res.writeHead(400).end();return;}
-    const pkg=await updates.current();
+    const pkg=await assets.current();
     if(input.provider!==provider||prior!==revision||input.activation!==revision)return inactive();
     if(pending||input.version!==pkg.version||used.has(input.requestId)){res.writeHead(409).end();return;}
     if(used.size>=limit){res.writeHead(429).end(JSON.stringify({reason:'limit'}));return;}
@@ -140,7 +145,7 @@ export function createVoiceService(updates,interpret,check){
     const controller=pending=new AbortController();
     res.once('close',()=>controller.abort());
     try{
-      const command=await (interpret??engine.interpret)({provider,key:keys.get(provider),audio:input.audio,prompt:pkg.prompt,signal:controller.signal});
+      const command=await (interpret??engine.interpret)({provider,key:keys.get(provider),audio:input.audio,text:input.text,prompt:pkg.prompt,signal:controller.signal});
       controller.signal.throwIfAborted();
       res.end(JSON.stringify({...command,remaining:Math.max(0,limit-used.size)}));
     }catch(error){

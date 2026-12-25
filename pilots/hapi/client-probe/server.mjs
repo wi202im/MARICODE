@@ -61,7 +61,9 @@ export function allowedRoute(method,url,sessionId) {
 export function createServer({cleanStart=false,appReset=null,pairing,deviceLogins,desktopAccess,upstream,sessionId,sessions=[{id:sessionId,label:"Codex 시험"}],origins=[],voiceUpdates,voiceInterpret,voiceCheck,handoffTarget,taskTarget,accountConfig,accountCandidates={},environmentPath,runnerConfig,runnerService=runnerConfig?createRunnerSetup(runnerConfig):null,registrationService=accountConfig?createAccountRegistration(accountConfig,accountCandidates):null,accountsService=accountConfig?createAccounts(accountConfig):null,usageService=accountConfig?createUsageLimits(accountConfig):null,setupKey=randomBytes(32).toString('hex')}) {
   if(runnerConfig&&(runnerConfig.accountConfig!==accountConfig||new URL(runnerConfig.hubUrl).origin!==new URL(upstream).origin))throw Error('Runner must use the displayed account configuration and Hub');
   if(runnerConfig&&(handoffTarget||taskTarget))throw Error('Runner workspace cannot use a different fixed task target');
-  const voice=createVoiceService(voiceUpdates??createVoiceUpdates({cache:environmentPath&&join(dirname(environmentPath),'voice-v1.json')}),voiceInterpret,voiceCheck);
+  const voice=createVoiceService(voiceUpdates??createVoiceUpdates({cache:environmentPath&&join(dirname(environmentPath),'voice-v1.json')}),voiceInterpret,voiceCheck,accountConfig);
+  // Only the bundled panel runs next to the native Mac bridge.
+  const desktopVoice=createVoiceUpdates();
   const environment=environmentPath?createEnvironment(environmentPath):null;
   // The setup key is never served over HTTP: the Mac app receives it on the launcher's stdout and opens
   // /setup#setup=<key>, so another local account or process cannot obtain it from this port.
@@ -181,8 +183,8 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
         if(u.pathname==='/api/environment/voice'){
           if(!local||Object.keys(req.headers).some(k=>k.startsWith('tailscale-'))||u.search||req.method!=='POST'||
              req.headers['x-setup-nonce']!==setupNonce||req.headers.origin!=='http://'+host||
-             !(await environment.read()).roles.server){res.writeHead(403).end();return;}
-          await voice.setup(req,res,async()=>(await environment.read()).roles.server);return;
+             !(await environment.read()).roles.local){res.writeHead(403).end();return;}
+          await voice.setup(req,res,async()=>(await environment.read()).roles.local);return;
         }
         if(u.pathname==='/api/environment/reset'&&appReset){
           // Local settings only: the reset itself runs on the next app start, before Hub/Runner.
@@ -202,7 +204,13 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
             if(req.method==='POST'){
               if(req.headers['x-setup-nonce']!==setupNonce||req.headers.origin!==`http://${host}`){res.writeHead(403).end();return;}
               req.setEncoding('utf8');let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>2048){res.writeHead(413).end();return;}}
-              try{await environment.save(JSON.parse(body));if(!(await environment.read()).roles.server)voice.disable();for(const stream of remoteStreams)stream.destroy();remoteStreams.clear();}
+              try{
+                const before=await environment.read();
+                const after=await environment.save(JSON.parse(body));
+                if(before.roles.server&&!after.roles.server)voice.disable();
+                for(const stream of remoteStreams)stream.destroy();
+                remoteStreams.clear();
+              }
               catch{res.writeHead(409,{'Content-Type':'application/json'}).end(JSON.stringify({error:'설정을 저장하지 못했습니다. 현재 설정을 다시 조회하세요.'}));return;}
             }else if(req.method!=='GET'){res.writeHead(405).end();return;}
             res.setHeader('Content-Type','application/json');res.end(JSON.stringify({...await environment.read(),cleanStart:cleanStart===true,appReset:appReset?.reset===true,resetRequested:appReset?await appReset.requested():false,resetAvailable:!!appReset,aiConfigurationRegistered:!!accountsService,aiRegistrationAvailable:!!registrationService,runnerSetupAvailable:!!runnerService,remoteEndpointConfigured:origins.length>0,voice:voice.status()}));return;
@@ -225,7 +233,8 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
       if(deviceLogins&&req.headers.authorization?.startsWith('Bearer ')&&await deviceLogins.revoked(req.headers.authorization.slice(7))){res.writeHead(401).end();return;}
       const localImport=isLocal&&host===`127.0.0.1:${server.address().port}`&&['127.0.0.1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)&&!req.headers.forwarded&&!Object.keys(req.headers).some(k=>k.startsWith('x-forwarded-')||k.startsWith('tailscale-'));
       if(['/api/voice/module','/api/voice/watch','/api/voice/turn','/voice-control.mjs','/voice-control.css'].includes(u.pathname)){
-        if(!environment||localImport||req.method==='POST'&&!origins.includes(req.headers.origin)){
+        const sameOrigin=localImport?req.headers.origin==='http://'+host:origins.includes(req.headers.origin);
+        if(!environment||req.method==='POST'&&!sameOrigin){
           res.writeHead(403).end();return;
         }
         await voice.serve(req,res,u,async()=>{
@@ -233,11 +242,11 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
           const check=await fetch(new URL('/api/sessions',target),{headers:{authorization:req.headers.authorization},redirect:'error',signal:AbortSignal.timeout(5000)});
           await check.body?.cancel();
           if(!check.ok){res.writeHead(check.status===401?401:403).end();return false;}
-          if(!(await environment.read()).roles.server||await deviceLogins?.revoked(req.headers.authorization.slice(7))){
+          if(!canUseMachine(await environment.read(),localImport)||await deviceLogins?.revoked(req.headers.authorization.slice(7))){
             res.writeHead(403).end();return false;
           }
           return true;
-        });
+        },localImport?desktopVoice:undefined);
         return;
       }
       const children=handoffs?await handoffs.list():[];
@@ -382,7 +391,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
           res.setHeader('Content-Type','application/json');res.end(JSON.stringify(result));
         }catch(error){res.writeHead([400,401,403].includes(error.status)?error.status:409,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:error.rejected===true,reason:error.reason,error:error.reason==='RUNNER_ACTIVE'?'작업 폴더 선택은 보존했습니다. 새 프로젝트 폴더를 쓰려면 실행기를 다시 시작해야 하는데, 이 컴퓨터에서 실행 중인 세션이 있어 시작하지 않았습니다. 실행 중인 세션을 종료한 뒤 생성 결과 확인을 누르면 같은 요청으로 계속합니다.':error.reason==='RUNNER_UNCONFIRMED'?'작업 폴더 선택은 보존했습니다. 이전 세션 생성 결과를 먼저 확인해 주세요.':error.reason==='RUNNER_SETUP'?'작업 폴더 선택은 보존했습니다. 실행 환경 준비를 확인하지 못했습니다. 생성 결과 확인을 눌러 같은 요청으로 계속하세요.':error.rejected?error.message:'결과를 확인하지 못했습니다. 같은 요청의 결과 확인을 눌러 주세요.'}));}return;
       }
-      if(req.method==='GET'&&u.pathname==='/config') {res.setHeader('Content-Type','application/json');res.end(JSON.stringify({sessionId:available[0]?.id??null,sessions:available,voiceActivation:environment&&!localImport&&req.headers.authorization?.startsWith('Bearer ')?voice.activation:undefined,pairing:localImport&&!!pairing&&(!environment||(await environment.read()).roles.server===true),sessionTerminal:localImport&&!!runnerService?.openSessionTerminal,claudeImport:localImport&&!!runnerService?.claudeImport,codexImport:localImport&&!!runnerService?.codexImport,fileRead:runnerWorkspace?!!runnerService.target:!!handoffTarget,fileEdit:localImport&&(runnerWorkspace?!!runnerService.target:!!handoffTarget),newHandoff:!runnerWorkspace&&!!handoffs,navigation:!!runnerService?.manage,newTask:runnerWorkspace&&runnerService.target?{generalChat:!!runnerService.generalChat,workspaceChoices:!!runnerService.workspaceChoices,project:runnerService.projects?'':(await runnerService.target(req.headers.authorization)).project}:!runnerWorkspace&&tasks?{project:taskConfig.project}:null}));return;}
+      if(req.method==='GET'&&u.pathname==='/config') {res.setHeader('Content-Type','application/json');res.end(JSON.stringify({sessionId:available[0]?.id??null,sessions:available,voiceActivation:environment&&req.headers.authorization?.startsWith('Bearer ')?voice.activation:undefined,pairing:localImport&&!!pairing&&(!environment||(await environment.read()).roles.server===true),sessionTerminal:localImport&&!!runnerService?.openSessionTerminal,claudeImport:localImport&&!!runnerService?.claudeImport,codexImport:localImport&&!!runnerService?.codexImport,fileRead:runnerWorkspace?!!runnerService.target:!!handoffTarget,fileEdit:localImport&&(runnerWorkspace?!!runnerService.target:!!handoffTarget),newHandoff:!runnerWorkspace&&!!handoffs,navigation:!!runnerService?.manage,newTask:runnerWorkspace&&runnerService.target?{generalChat:!!runnerService.generalChat,workspaceChoices:!!runnerService.workspaceChoices,project:runnerService.projects?'':(await runnerService.target(req.headers.authorization)).project}:!runnerWorkspace&&tasks?{project:taskConfig.project}:null}));return;}
       if(req.method==='GET'&&assets.has(u.pathname)) {
         const name=assets.get(u.pathname);res.setHeader('Content-Type',name.endsWith('.webmanifest')?'application/manifest+json':name.endsWith('.png')?'image/png':name.endsWith('.html')?'text/html; charset=utf-8':name.endsWith('.css')?'text/css':'text/javascript');
         let asset=await readPresentationAsset(name);

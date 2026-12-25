@@ -10,10 +10,10 @@ function cleanStartNotice(){const notice=$('clean-start-notice');notice.hidden=s
 const chosen=()=>({local:true,server:$('server').checked,remote:false});
 function impact(){$('save').disabled=busy||!state;$('impact').textContent=$('server').checked?'다른 기기 접속 허용: 등록한 Tailscale 주소와 연결 코드 로그인을 거친 기기만 이 Mac의 작업에 들어옵니다.':'이 Mac 전용: 다른 기기에서 들어오는 작업 요청을 차단합니다.';}
 async function load(){if(!setupKey)throw Error('이 설정 화면은 Mac 앱 메뉴의 ‘이 Mac의 설정…’에서 열어 주세요.');const r=await fetch('/api/environment',{headers:{'X-Setup-Nonce':setupKey}});if(r.status===403)throw Error('설정 화면 연결이 만료됐습니다. Mac 앱 메뉴의 ‘이 Mac의 설정…’에서 다시 열어 주세요.');if(!r.ok)throw Error('설정을 읽지 못했습니다. 저장된 파일을 임의로 초기화하지 않습니다.');state=await r.json();cleanStartNotice();renderReset();checkedProviders=null;checkedRunner=null;progress();$('server').checked=state.roles.server;impact();$('title').textContent=state.configured?'이 컴퓨터의 작업 방식':'처음 시작하는 Maricode';$('saved').hidden=!state.configured;$('ai').hidden=!state.roles.local;$('runner').hidden=!state.roles.local||!state.runnerSetupAvailable;$('runner-prepare').disabled=true;$('runner-start').disabled=true;$('runner-stop').disabled=true;$('runner-reprepare').disabled=true;$('ai-list').replaceChildren();$('registration').hidden=state.aiRegistrationAvailable!==true;$('path-list').replaceChildren();$('check-ai').disabled=state.aiConfigurationRegistered!==true;$('ai-configuration').textContent=state.aiConfigurationRegistered===true?'이 머신의 기존 AI 실행 환경이 등록돼 있습니다. 아래에서 실제 설치·로그인 상태를 확인하세요. 등록만으로 실행 준비가 완료된 것은 아닙니다.':'이 머신의 AI 실행 환경이 아직 등록되지 않았습니다. 새 Mac의 CLI 설치·실행 경로 등록은 현재 자동 지원하지 않습니다. 역할 저장이나 계정 로그인만으로 준비가 완료되지 않습니다.';
- $('voice-settings').hidden=!state.roles.server;
+ $('voice-settings').hidden=!state.roles.local;
  $('voice-needs-server').hidden=state.roles.server;
  $('voice-key').value='';
- showVoiceSetting(state.voice,state.voice.provider??'google');
+ showVoiceSetting(state.voice,state.voice.provider??'codex');
  for(const link of document.querySelectorAll('.page-nav a')){link.hidden=link.getAttribute('href')==='/workspace'&&!state.roles.local;}
  $('summary').textContent=`이 Mac에서 작업${state.roles.server?' · 다른 기기 접속 허용':''} · 설정 버전 ${state.revision}`;
  $('continue').hidden=!state.roles.local;$('next').textContent=state.roles.server&&!state.remoteEndpointConfigured?'아직 접속 주소가 없습니다. 이 설정만으로 포트나 서비스를 공개하지 않습니다. 작업 공간 왼쪽 아래 메뉴의 ‘다른 기기 연결’에서 주소를 등록하세요.':'';
@@ -25,22 +25,24 @@ $('reload').onclick=()=>action(async()=>{await load();$('status').textContent='�
 action(load);
 
 const voiceServices={
+  codex:{name:'기본 · ChatGPT 구독 (Codex)',site:'Codex'},
   google:{name:'Google Gemini Live',key:'Gemini API 키',link:'https://aistudio.google.com/apikey',site:'Google AI Studio'},
   openai:{name:'OpenAI GPT Realtime',key:'OpenAI API 키',link:'https://platform.openai.com/api-keys',site:'OpenAI Platform'}
 };
 function showVoiceSetting(voice,selected,reason){
   state.voice=voice;
   const {live,used,limit,provider,configured}=voice;
+  const subscription=selected==='codex';
   const service=voiceServices[selected],saved=configured.includes(selected);
   const status=$('voice-setting-status');
   const errors={
     limit:'한도는 1~1,000 사이의 정수로 입력하세요.',
     format:service.site+'에서 발급한 키인지 확인하세요.',
-    access:service.name+' 키 또는 모델 접근 권한을 확인하세요.',
+    access:subscription?'이 Mac의 AI 연결에서 Codex 설정 폴더와 ChatGPT 구독 로그인을 확인하세요.':service.name+' 키 또는 모델 접근 권한을 확인하세요.',
     quota:service.site+'의 사용 한도와 결제 설정을 확인하세요.',
     changed:'설정이 바뀌었습니다. 저장 상태를 다시 확인하세요.',
     timeout:service.name+' 연결 시간이 초과됐습니다.',
-    network:service.name+' 연결에 실패했습니다. 네트워크와 API 키를 확인하세요.'
+    network:subscription?'Codex 연결과 설치 버전을 확인하세요.':service.name+' 연결에 실패했습니다. 네트워크와 API 키를 확인하세요.'
   };
   const label=live?voiceServices[provider].name+' 사용 중':'꺼짐';
   $('voice-badge').textContent=label;
@@ -49,24 +51,29 @@ function showVoiceSetting(voice,selected,reason){
     option.textContent=voiceServices[option.value].name+
       (provider===option.value?' · 사용 중':configured.includes(option.value)?' · 키 등록됨':'');
   }
-  $('voice-key-label').textContent=service.key;
-  $('voice-key-link').textContent=service.site+'에서 발급 ↗';
-  $('voice-key-link').href=service.link;
-  $('voice-disable').disabled=!configured.length;
+  $('voice-key-field').hidden=$('voice-paid').hidden=subscription;
+  $('voice-subscription').hidden=!subscription;
+  if(!subscription){
+    $('voice-key-label').textContent=service.key;
+    $('voice-key-link').textContent=service.site+'에서 발급 ↗';
+    $('voice-key-link').href=service.link;
+  }
+  $('voice-disable').disabled=!live&&!configured.length;
+  $('voice-disable').textContent=configured.length?'끄고 모든 키 지우기':'음성 조작 끄기';
   $('voice-key').value='';
   $('voice-key').placeholder=saved?'비워 두면 등록한 키를 사용합니다':'키 붙여넣기';
   $('voice-enable').textContent=live
     ?provider===selected?'연결 확인 후 변경':'연결 확인 후 전환'
-    :'연결 확인 후 켜기';
+    :subscription?'구독 로그인 확인 후 켜기':'연결 확인 후 켜기';
   $('voice-limit').value=limit;
   status.dataset.error=String(!!reason);
   status.textContent=(reason?(errors[reason]??errors.network)+' ':'')+label+' · 이번 실행 '+used+' / '+limit+'회 사용'+
-    (live?(used>=limit?' · 한도에 도달했습니다.':' · 원격 화면에서 ‘음성 조작’을 다시 여세요.'):' · 원격에서는 입력창의 받아쓰기만 사용할 수 있습니다.');
+    (live?(used>=limit?' · 한도에 도달했습니다.':' · 작업 공간에서 ‘음성 조작’을 여세요.'):' · 입력창의 받아쓰기만 사용할 수 있습니다.');
 }
 async function configureVoice(enable){
   const input=$('voice-key'),limit=$('voice-limit'),status=$('voice-setting-status'),select=$('voice-provider');
-  const key=input.value.trim(),provider=select.value;
-  if(enable&&!key&&!state.voice.configured.includes(provider)){
+  const provider=select.value,key=provider==='codex'?'':input.value.trim();
+  if(enable&&provider!=='codex'&&!key&&!state.voice.configured.includes(provider)){
     status.textContent=voiceServices[provider].key+'를 입력하세요.';
     input.focus();
     return;
@@ -74,7 +81,7 @@ async function configureVoice(enable){
   if(enable&&!limit.reportValidity())return;
   input.value='';
   status.dataset.error='false';
-  status.textContent=enable?voiceServices[provider].name+'에 연결하는 중…':'모든 키를 지우는 중…';
+  status.textContent=enable?voiceServices[provider].name+'에 연결하는 중…':'음성 조작을 끄는 중…';
   select.disabled=input.disabled=limit.disabled=$('voice-disable').disabled=$('voice-enable').disabled=true;
   try{
     const result=await fetch('/api/environment/voice',{

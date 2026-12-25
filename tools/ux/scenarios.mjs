@@ -37,6 +37,7 @@ export const scenarios=[
     if(!await ui.evaluate("document.querySelectorAll('#voice-control section button').length===2"))throw Error('작업 상태 필터 실패');
   }],
   ['두 번째 거 열어',async ui=>{
+    globalThis.uxVoice.intent={action:'open',index:2};
     await ui.evaluate("window.expectedTitle=document.querySelector('#voice-control section button:nth-child(2) strong').textContent;document.querySelector('#voice-control input').value='두 번째 거 열어';true");
     await ui.click('#voice-control form button');
     if(!await ui.evaluate("!document.querySelector('#voice-control')&&document.getElementById('title').textContent.includes(expectedTitle)"))throw Error('선택 대상 불일치');
@@ -44,9 +45,10 @@ export const scenarios=[
   ['지시 내용을 초안에 넣고 전송은 보류',async ui=>{
     await ui.click('#open-voice');
     const before=globalThis.uxHub.hits.length;
+    globalThis.uxVoice.intent={action:'draft',text:'실패 원인 확인해 줘'};
     await ui.evaluate("document.querySelector('#voice-control input').value='지시 실패 원인 확인해 줘';true");
     await ui.click('#voice-control form button');
-    if(globalThis.uxHub.hits.slice(before).some(call=>!call.endsWith('/messages/queued-state'))||!await ui.evaluate("document.getElementById('prompt').value==='실패 원인 확인해 줘'"))throw Error('초안 확인 실패');
+    if(globalThis.uxHub.hits.slice(before).some(call=>call.startsWith('POST ')&&!call.endsWith('/messages/queued-state'))||!await ui.evaluate("document.getElementById('prompt').value==='실패 원인 확인해 줘'"))throw Error('초안 확인 실패');
   }],
   ['Mac에서 키를 해제하면 녹음 중단과 패널 닫기, 기존 초안 보존',async ui=>{
     await ui.click('#open-voice');
@@ -59,6 +61,53 @@ export const scenarios=[
     await ui.expectVisible('#voice-input');
   }]
  ]},
+ ...[false,true].map(remote=>{
+   const sentence='내가 있어야 다음으로 넘어갈 수 있는 애들만 추려 봐';
+   let count;
+   return {name:'원격 음성 조작 · 구독 · '+(remote?'모바일':'Mac'),goal:'키 없이 모의 음성 인식 결과를 Codex로 보내고 허용된 명령만 적용한다',steps:[
+     ['기본 서비스에서 API 키 없이 구독 로그인 확인',async ui=>{
+       await ui.goto(globalThis.uxVoice.local+'/setup#setup='+globalThis.uxSetupKey);
+       await ui.click('#remote-voice summary');
+       if(!await ui.evaluate("document.getElementById('voice-provider').value==='codex'&&!document.getElementById('voice-key').offsetWidth"))throw Error('기본 구독 화면 오류');
+       await ui.evaluate("document.querySelector('#voice-limit').value=50;true");
+       await ui.click('#voice-enable');
+       if(!await ui.evaluate("document.getElementById('voice-badge').textContent.includes('Codex')&&!document.getElementById('voice-disable').disabled"))throw Error('구독 활성화 실패');
+     }],
+     ['음성 인식 중에는 AI로 보내지 않음',async ui=>{
+       if(remote)await ui.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+       const source=remote?`window.SpeechRecognition=class{
+         start(){this.onstart();this.onresult({results:[[{transcript:'${sentence}'}]]});}
+         stop(){this.onend();}abort(){}
+       }`:`window.webkit={messageHandlers:{maricode:{postMessage(msg){
+         const [action,id]=msg.split(':');
+         const send=(type,text)=>window.maricodeVoiceEvent({id,type,text});
+         if(action==='voice-start'){send('ready');send('result','${sentence}');}
+         if(action==='voice-stop')send('end');
+       }}}}`;
+       await ui.send('Page.addScriptToEvaluateOnNewDocument',{source});
+       await ui.goto((remote?globalThis.uxVoice.remote:globalThis.uxVoice.local)+'/workspace');
+       await ui.login();
+       await ui.wait(900);
+       await ui.click('#open-voice');
+       count=globalThis.uxVoice.turns;
+       await ui.click('.vc-mic');
+       if(globalThis.uxVoice.turns!==count||!await ui.evaluate(`document.querySelector('.vc-status').textContent.includes('${sentence}')`))throw Error('녹음 중 전송 또는 표시 실패');
+     }],
+     ['명령 마치기 후 모의 AI의 승인 대기 목록 응답을 적용',async ui=>{
+       globalThis.uxVoice.intent={action:'list',filter:'approval'};
+       await ui.click('.vc-mic');
+       const result=globalThis.uxVoice;
+       if(result.turns!==count+1||result.provider!=='codex'||result.transcript!==sentence)throw Error('구독 해석 요청 불일치');
+       if(!await ui.evaluate("document.querySelectorAll('#voice-control section button').length>0&&[...document.querySelectorAll('#voice-control section small')].every(e=>e.textContent.includes('승인 필요'))&&!document.getElementById('prompt').value"))throw Error('승인 목록 표시 실패');
+     }],
+     ['구독 모드 해제 후 받아쓰기 보존',async ui=>{
+       await globalThis.uxVoice.configure('');
+       await ui.wait(600);
+       if(await ui.evaluate("!!document.querySelector('#open-voice,#voice-control')"))throw Error('명령 화면이 남음');
+       await ui.expectVisible('#voice-input');
+     }]
+   ]};
+ }),
  ...['google','openai'].map(provider=>{
  const label=provider==='google'?'Gemini Live':'GPT Realtime';
  let used;
@@ -68,7 +117,7 @@ export const scenarios=[
     await ui.wait(500);
     await ui.click('#remote-voice summary');
     used=globalThis.uxVoice.turns;
-    await ui.evaluate("document.querySelector('#voice-key').value='synthetic-invalid-key';true");
+    await ui.evaluate("document.querySelector('#voice-provider').value='google';document.querySelector('#voice-provider').dispatchEvent(new Event('change'));document.querySelector('#voice-key').value='synthetic-invalid-key';true");
     await ui.click('#voice-enable');
     if(!await ui.evaluate("!document.querySelector('#voice-key').value && document.querySelector('#voice-disable').disabled && document.querySelector('#voice-setting-status').textContent.includes('권한')"))throw Error('거부 처리 오류');
   }],

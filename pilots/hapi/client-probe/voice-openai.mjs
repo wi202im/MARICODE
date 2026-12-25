@@ -19,12 +19,12 @@ export function checkRealtime({key,signal,connect}){
   return session({key,signal,connect,checking:true});
 }
 
-export function interpretRealtime({key,audio,prompt,signal,connect}){
-  return session({key,audio,prompt,signal,connect,checking:false});
+export function interpretRealtime({key,audio,text,prompt,signal,connect}){
+  return session({key,audio,text,prompt,signal,connect,checking:false});
 }
 
 // One server-owned connection per confirmed turn. No VAD, transcription, spoken answer or tool execution.
-function session({key,audio,prompt,signal,checking,connect=(url,options)=>new WebSocket(url,options)}){
+function session({key,audio,text,prompt,signal,checking,connect=(url,options)=>new WebSocket(url,options)}){
   return new Promise((resolve,reject)=>{
     signal?.throwIfAborted();
     const ws=connect(endpoint,{headers:{Authorization:'Bearer '+key}});
@@ -60,6 +60,11 @@ function session({key,audio,prompt,signal,checking,connect=(url,options)=>new We
           }});
         }else if(packet.type==='session.updated'&&phase==='configuring'){
           if(checking)return finish();
+          if(text!==undefined){
+            phase='waiting';
+            send({type:'conversation.item.create',item:{type:'message',role:'user',content:[{type:'input_text',text}]}});
+            return send({type:'response.create'});
+          }
           phase='committing';
           for(let offset=0;offset<audio.length;offset+=32768){
             send({type:'input_audio_buffer.append',audio:audio.slice(offset,offset+32768)});

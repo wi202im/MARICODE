@@ -31,11 +31,11 @@ export function checkLive({key,signal,connect}){
 }
 
 // A turn ends at the proposed command. The model receives no workspace data or execution authority.
-export function interpretAudio({key,audio,prompt,signal,connect}){
-  return liveSession({key,audio,prompt,signal,connect,checking:false});
+export function interpretAudio({key,audio,text,prompt,signal,connect}){
+  return liveSession({key,audio,text,prompt,signal,connect,checking:false});
 }
 
-function liveSession({key,audio,prompt,signal,checking,connect=(url,options)=>new WebSocket(url,options)}){
+function liveSession({key,audio,text,prompt,signal,checking,connect=(url,options)=>new WebSocket(url,options)}){
   return new Promise((resolve,reject)=>{
     signal?.throwIfAborted();
     const ws=connect(endpoint,{headers:{'x-goog-api-key':key}});
@@ -78,6 +78,7 @@ function liveSession({key,audio,prompt,signal,checking,connect=(url,options)=>ne
           if(checking)return finish();
           if(ready)return fail();
           ready=true;
+          if(text!==undefined)return send({clientContent:{turns:[{role:'user',parts:[{text}]}],turnComplete:true}});
           send({realtimeInput:{activityStart:{}}});
           // Each 8192-character chunk encodes whole PCM16 samples.
           for(let offset=0;offset<audio.length;offset+=8192){

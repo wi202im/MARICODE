@@ -30,11 +30,19 @@ const deviceLogins=globalThis.uxDeviceLogins=createDeviceLogins({path:join(temp,
 const origins=[];
 const voiceMock=globalThis.uxVoice={turns:0};
 const voiceCheck=async({key,provider})=>{
+ if(provider==='codex'&&key===undefined)return;
  if(key!==(provider==='openai'?'sk-synthetic-only-for-openai':'synthetic-live-test'))throw Object.assign(Error('mock rejection'),{reason:'access'});
 };
-const voiceInterpret=async({audio,provider})=>{
+const voiceInterpret=async({audio,text,provider})=>{
  voiceMock.turns++;
  voiceMock.provider=provider;
+ if(text){
+   voiceMock.transcript=text;
+   if(audio!==undefined||!voiceMock.intent)throw Error('missing synthetic intent');
+   const result=voiceMock.intent;
+   voiceMock.intent=null;
+   return result;
+ }
  if(Buffer.from(audio,'base64').length<8000)throw Error('short recording');
  return {action:'list',filter:'working'};
 };
@@ -49,7 +57,7 @@ globalThis.uxVoice.local=base;
 globalThis.uxVoice.configure=async key=>{
  const response=await fetch(base+'/api/environment/voice',{method:'POST',
    headers:{Origin:base,'Content-Type':'application/json','X-Setup-Nonce':app.setupKey},
-   body:JSON.stringify(key?{provider:'google',key}:{key:''})});
+   body:JSON.stringify(key==='codex'?{provider:'codex',limit:50}:key?{provider:'google',key}:{key:''})});
  return response.status;
 };
 // Scenarios marked localFiles get a server whose sessions run on this Mac in the fixture project,

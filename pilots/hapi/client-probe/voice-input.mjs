@@ -55,8 +55,46 @@ export function setupVoiceInput({form,prompt,context,changed,window:win=window,d
   clearTimeout(hintTimer);hintTimer=null;dismiss.hidden=s.active;status.hidden=false;label.textContent=s.message;preview.textContent=s.text??'';cancel.hidden=!s.active;keyboard.hidden=!!bridge||s.active;button.setAttribute('aria-pressed',String(s.active));button.setAttribute('aria-label',s.active?'음성 입력 마치기':'음성 입력 시작');prompt.readOnly=s.active;
   if(s.active&&!deadline)deadline=setTimeout(()=>voice.stop(),60000);else if(!s.active){clearTimeout(deadline);deadline=null;native=null;}changed();
  }});
+ // Command recognition has its own destination. It never writes into the composer.
+ let command=null;
+ voice.recognition=bridge?'native':Recognition&&win.isSecureContext?'browser':null;
+ voice.command=(signal,ready,preview=()=>{})=>new Promise((resolve,reject)=>{
+  signal.throwIfAborted();
+  if(!voice.recognition||command||voice.active)return reject(Error('마이크를 사용할 수 없습니다.'));
+  let text='',confirmed=false,timeout;
+  const finish=(error,stop=false)=>{
+   if(command!==recognizer)return;
+   command=null;clearTimeout(timeout);
+   signal.removeEventListener('abort',abortCommand);
+   if(stop)try{recognizer.abort();}catch{}
+   native=null;
+   if(error)reject(error);
+   else if(!text.trim()||text.length>4000)reject(Error('명령을 짧게 다시 말씀해 주세요.'));
+   else resolve({confirmed,text:text.trim()});
+  };
+  const abortCommand=()=>finish(signal.reason,true);
+  const recognizer=command=adapter(event=>{
+   if(command!==recognizer)return;
+   if(event.type==='ready'){
+    clearTimeout(timeout);
+    ready(()=>{
+     if(confirmed||command!==recognizer)return;
+     confirmed=true;
+     timeout=setTimeout(()=>finish(Error('음성 인식 종료를 확인하지 못했습니다.'),true),4000);
+     try{recognizer.stop();}catch{finish(Error('음성 인식을 마치지 못했습니다.'),true);}
+    });
+   }
+   if(event.type==='result'){text=String(event.text??'');preview(text);}
+   if(event.type==='end')finish();
+   if(event.type==='error')finish(Error(event.message||'음성 인식이 중단됐습니다.'),true);
+  });
+  signal.addEventListener('abort',abortCommand,{once:true});
+  timeout=setTimeout(()=>finish(Error('마이크 권한을 확인하세요.'),true),30000);
+  try{recognizer.start();}catch{finish(Error('마이크를 시작하지 못했습니다.'),true);}
+ });
  win.maricodeVoiceEvent=e=>{if(native?.id===e?.id)native.emit(e);};
  button.onclick=()=>{
+  if(command)return;
   if(voice.active){voice.stop();return;}
   clearTimeout(hintTimer);hintTimer=null;dismiss.hidden=false;cancel.hidden=true;keyboard.hidden=true;preview.textContent='';
   if(!context()){status.hidden=false;label.textContent='대화를 선택한 뒤 음성 입력을 시작하세요.';return;}

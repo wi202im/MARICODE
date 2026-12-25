@@ -101,9 +101,9 @@ const attachmentComposer=workspaceLayout?createAttachmentComposer({form:$('send-
 const voiceInput=workspaceLayout?setupVoiceInput({form:$('send-form'),prompt:$('prompt'),context:()=>token&&sessionId||'',changed:()=>render()}):null;
 const base=()=>`/api/sessions/${sessionId}`;
 
-// Voice controls outlive an individual chat. Only the Mac-verified, versioned module is loaded.
+// Native workspaces load bundled voice assets. Remote workspaces load verified updates.
 let setVoiceActivation=()=>{};
-if(workspaceLayout&&document.body.dataset.remoteVoice==='true'){
+if(workspaceLayout){
   const button=document.createElement('button');
   button.id='open-voice';
   button.type='button';
@@ -210,37 +210,40 @@ if(workspaceLayout&&document.body.dataset.remoteVoice==='true'){
       const {showVoice}=await loadVoice(info.version);
       if(mine!==epoch||!token||document.hidden||id!==activation)return;
       const watcher=new AbortController();
+      async function interpret(payload,signal){
+        const body={requestId:crypto.randomUUID(),version:info.version,activation:info.activation,provider:info.provider,...payload};
+        try{
+          const {remaining,...command}=await api('/api/voice/turn',{method:'POST',body,signal:AbortSignal.any([signal,AbortSignal.timeout(info.provider==='codex'?45000:25000)])});
+          info.remaining=remaining;
+          return command;
+        }catch(error){
+          if(error.reason==='inactive'||error.reason==='access'||error.reason==='quota'){
+            inactive(id);
+            throw error;
+          }
+          if(error.status===409)throw Error('사용 설정 또는 버전이 바뀌었거나 명령 처리 중입니다. 잠시 후 음성 조작을 다시 열어 주세요.');
+          if(error.status===429){
+            info.remaining=0;
+            throw Error('이 Mac의 이번 실행 한도에 도달했습니다.');
+          }
+          if(error.status===502){
+            info.remaining=error.remaining;
+            const name=info.provider==='codex'?'Codex':info.provider==='openai'?'OpenAI':'Google';
+            const errors={
+              unclear:'명령을 이해하지 못했습니다. 대화 이름이나 번호와 원하는 작업을 말씀해 주세요.',
+              timeout:name+' 응답 시간이 초과됐습니다. 자동으로 다시 보내지 않습니다.'
+            };
+            throw Error(errors[error.reason]??'서버 Mac과 '+name+'의 연결을 확인해 주세요. 자동으로 다시 보내지 않습니다.');
+          }
+          throw error;
+        }
+      }
       closeVoice=showVoice({
         context:()=>epoch,current:()=>sessionId,rows:voiceRows,open:openVoiceTarget,
         closed:()=>{watcher.abort();closeVoice=null;},
-        interpret:async(audio,signal)=>{
-          const body={requestId:crypto.randomUUID(),version:info.version,activation:info.activation,provider:info.provider,audio};
-          try{
-            const {remaining,...command}=await api('/api/voice/turn',{method:'POST',body,signal:AbortSignal.any([signal,AbortSignal.timeout(25000)])});
-            info.remaining=remaining;
-            return command;
-          }catch(error){
-            if(error.reason==='inactive'||error.reason==='access'||error.reason==='quota'){
-              inactive(id);
-              throw error;
-            }
-            if(error.status===409)throw Error('사용 설정 또는 버전이 바뀌었거나 명령 처리 중입니다. 잠시 후 음성 조작을 다시 열어 주세요.');
-            if(error.status===429){
-              info.remaining=0;
-              throw Error('이 Mac의 이번 실행 한도에 도달했습니다. 텍스트로 명령할 수 있습니다.');
-            }
-            if(error.status===502){
-              info.remaining=error.remaining;
-              const name=info.provider==='openai'?'OpenAI':'Google';
-              const errors={
-                unclear:'명령을 이해하지 못했습니다. 대화 이름이나 번호와 원하는 작업을 말씀해 주세요.',
-                timeout:name+' 응답 시간이 초과됐습니다. 자동으로 다시 보내지 않습니다.'
-              };
-              throw Error(errors[error.reason]??'서버 Mac과 '+name+'의 연결을 확인해 주세요. 자동으로 다시 보내지 않습니다.');
-            }
-            throw error;
-          }
-        }
+        recognition:voiceInput.recognition,recognize:voiceInput.command,
+        interpret:(audio,signal)=>interpret({audio},signal),
+        interpretText:(text,signal)=>interpret({text},signal)
       },info,voiceView);
       void watchActivation(id,watcher.signal);
     }catch(error){

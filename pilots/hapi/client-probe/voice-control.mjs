@@ -1,26 +1,4 @@
-// Remote voice module, host API 1. It receives the visible session metadata, never the login token.
-const ordinals=['첫','두','세','네','다섯','여섯','일곱','여덟','아홉','열'];
-
-export function parseCommand(input){
-  const text=input.trim().replace(/[.?!]+$/,'').trim();
-  const draft=/^(?:지시|초안|명령)\s*[:：]?\s+(.+)$/s.exec(text);
-  if(draft)return {action:'draft',text:draft[1]};
-  if(/삭제|지워|전송|보내|허용|거절|승인해|종료해|취소해/.test(text))return null;
-  const order=/(?:^|\s)(첫|두|세|네|다섯|여섯|일곱|여덟|아홉|열|\d+)\s*(?:번째|째|번)/.exec(text);
-  const index=order?Number(order[1])||ordinals.indexOf(order[1])+1:undefined;
-  if(!order&&/(번째|째|\d+\s*번)/.test(text))return null;
-  if(/변경\s*(파일|내역|내용)|바뀐\s*파일|깃\s*상태|git\s*상태/i.test(text))return {action:'changes',index};
-  if(/파일\s*(목록|트리|탐색)/.test(text))return {action:'files',index};
-  if(/결과|마지막\s*(?:답변|응답)|최신\s*답변/.test(text))return {action:'result',index};
-  if(order&&(/열|보여|상세|자세|어떤/.test(text)||/^(?:거|것|걸|꺼|거로|걸로)?$/.test(text.replace(order[0],'').trim())))return {action:'open',index};
-  if(/승인\s*(대기|필요|기다)|승인.*보여/.test(text))return {action:'list',filter:'approval'};
-  if(/작업\s*중|진행\s*중|실행\s*중/.test(text))return {action:'list',filter:'working'};
-  if(/목록|전체|상태|작업들/.test(text))return {action:'list'};
-  const target=/^(.+?)\s*열어(?:\s*줘)?$/.exec(text);
-  if(target)return {action:'open',query:target[1]};
-  return null;
-}
-
+// Voice panel, host API 1. Only the host handles credentials and model requests.
 // Narrow an ambiguous target within this dialog. A different command replaces the pending intent.
 export function chooseTarget(cmd,pending){
   if(!pending||cmd?.action!=='open'||!cmd.index)return cmd;
@@ -75,6 +53,7 @@ class RecordingError extends Error {}
 
 export function voiceMode(info){
   if(!info.live)return null;
+  if(info.provider==='codex')return {subscription:true,label:'Codex'};
   if(info.provider==='openai')return {rate:24000,label:'OpenAI GPT Realtime'};
   if(info.provider===undefined||info.provider==='google')return {rate:16000,label:'Google Gemini Live'};
   throw Error('지원하지 않는 음성 서비스입니다. Mac 앱을 업데이트하세요.');
@@ -135,16 +114,21 @@ export function showVoice(host,info,memory){
         <button class="vc-mic primary" aria-pressed="false"></button>
         <button class="vc-cancel" hidden>취소</button>
       </div>
-      <form><input aria-label="텍스트 명령" placeholder="예) 두 번째 결과 보여줘" autocomplete="off" maxlength="4000"><button>실행</button></form>
+      <form><input aria-label="텍스트 명령" placeholder="예) 두 번째 결과 보여줘" autocomplete="off" maxlength="4000"><button>AI로 실행</button></form>
       <small></small>
     </footer>`;
   const get=selector=>panel.querySelector(selector);
   const status=get('.vc-status'),scope=get('.vc-scope'),mic=get('.vc-mic'),answer=get('.vc-answer');
   const form=get('form'),input=get('input'),list=get('section');
-  const available=!!(navigator.mediaDevices?.getUserMedia&&window.MediaRecorder&&window.OfflineAudioContext);
+  const available=live.subscription?!!host.recognition:!!(navigator.mediaDevices?.getUserMedia&&window.MediaRecorder&&window.OfflineAudioContext);
   const label=live.label+'로 말하기';
-  get('small').textContent=(!available?'이 브라우저는 음성 조작을 지원하지 않습니다. 텍스트로 명령하세요.'
-    :'마치면 음성을 '+live.label+'에 전송합니다. API 요금이 발생할 수 있습니다.')+' · v'+info.version+(info.failed?' · 업데이트 확인 실패':'');
+  form.hidden=!host.interpretText;
+  const disclosure=live.subscription
+    ?(host.recognition==='native'?'Mac에서 음성을 글자로 바꿉니다. ':host.recognition==='browser'?'브라우저가 음성을 외부 인식 서비스에 보낼 수 있습니다. ':'')+
+      '명령 문장을 Codex로 보내며 ChatGPT 구독 사용량이 차감됩니다.'
+    :'음성 또는 입력한 명령을 '+live.label+'에 전송합니다. API 요금이 발생할 수 있습니다.';
+  get('small').textContent=(!available?'마이크를 사용할 수 없어 글자로 명령하세요. ':'')+
+    disclosure+' · v'+info.version+(info.failed?' · 업데이트 확인 실패':'');
   const discard=get('.vc-cancel');
   let turn=null,finishRecording,timer,tick,pending,recording=false;
   function clearTimers(){
@@ -156,10 +140,11 @@ export function showVoice(host,info,memory){
     for(const button of panel.querySelectorAll('section button,.vc-filters button,form button,input'))button.disabled=!!turn;
     discard.hidden=!recording;
     const capped=info.remaining===0;
+    get('form button').disabled=capped||!!turn;
     mic.disabled=capped||!!turn&&!listening;
     mic.hidden=!available;
     const count=Number.isInteger(info.remaining)?' · '+info.remaining+'회 남음':'';
-    mic.textContent=listening?'명령 마치기':capped?'한도 도달 · 텍스트 명령 가능':label+count;
+    mic.textContent=listening?'명령 마치기':capped?'명령 한도에 도달했습니다':label+count;
     mic.setAttribute('aria-pressed',String(listening));
   }
   function draw(rows){
@@ -266,6 +251,18 @@ export function showVoice(host,info,memory){
         tickLabel();
         tick=setInterval(tickLabel,500);
       }
+      if(live.subscription){
+        const result=await host.recognize(signal,ready,text=>{
+          if(!signal.aborted&&finishRecording)status.textContent=text.slice(-90)||'듣고 있습니다…';
+        });
+        signal.throwIfAborted();
+        if(host.context()!==context)throw Error('작업 화면이 바뀌어 명령을 취소했습니다.');
+        if(!result.confirmed){
+          if(!input.value)input.value=result.text;
+          throw Error('인식이 먼저 끝나 전송하지 않았습니다. 내용을 확인하고 ‘AI로 실행’을 누르세요.');
+        }
+        return host.interpretText(result.text,signal);
+      }
       let audio;
       try{audio=await recordTurn(signal,ready,live.rate);}
       catch(error){
@@ -285,7 +282,14 @@ export function showVoice(host,info,memory){
   });
   form.onsubmit=event=>{
     event.preventDefault();
-    run(()=>parseCommand(input.value));
+    const text=input.value.trim();
+    if(!text||!host.interpretText||info.remaining===0)return;
+    run(async signal=>{
+      status.textContent='명령을 해석하고 있습니다…';
+      const command=await host.interpretText(text,signal);
+      if(!signal.aborted)input.value='';
+      return command;
+    });
   };
   get('.vc-close').onclick=close;
   panel.oncancel=event=>{event.preventDefault();close();};
@@ -295,7 +299,7 @@ export function showVoice(host,info,memory){
   const catalog=host.rows();
   const currentById=new Map(catalog.map(row=>[row.id,row]));
   draw(memory.rows?.length?memory.rows.map(row=>currentById.get(row.id)??{...row,state:'확인 불가'}):catalog);
-  status.textContent='“작업 중인 것만 보여줘” 또는 “지시 테스트 돌려줘”';
+  status.textContent='“지금 내 결정이 필요한 대화만 보여줘”';
   controls();
   document.body.append(panel);
   panel.showModal();

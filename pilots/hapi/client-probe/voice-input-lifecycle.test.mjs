@@ -59,3 +59,31 @@ test('browser permission, network and no-speech errors keep the draft; retry can
  }
  f.click();f.recognizers.at(-1).onresult({results:[[{transcript:'복구 후 입력'}]]});f.click();assert.equal(f.prompt.value,'기존 초안\n복구 후 입력');
 });
+
+test('Mac command STT shares the native recognizer without touching the chat draft',async()=>{
+ const f=ui(),signal=new AbortController().signal;
+ let finish;
+ const result=f.voice.command(signal,stop=>finish=stop);
+ f.event('1','ready');f.event('1','result','중간 결과');
+ f.click();
+ finish();
+ f.event('1','result','지금 내 도움이 필요한 건?');f.event('1','end');
+ assert.deepEqual(await result,{confirmed:true,text:'지금 내 도움이 필요한 건?'});
+ assert.deepEqual(f.calls,['voice-start:1','voice-stop:1']);
+ assert.equal(f.prompt.value,'기존 초안');
+ f.click();assert.equal(f.calls.at(-1),'voice-start:2');
+ f.event('2','end');
+});
+
+test('browser command STT auto-end requires review and cancellation cannot leak into later input',async()=>{
+ const f=ui({native:false}),abort=new AbortController();
+ const result=f.voice.command(abort.signal,()=>{});
+ f.recognizers[0].onresult({results:[[{transcript:'초안 내용'}]]});
+ f.recognizers[0].onend();
+ assert.deepEqual(await result,{confirmed:false,text:'초안 내용'});
+ const next=f.voice.command(abort.signal,()=>{});
+ abort.abort();
+ await assert.rejects(next);
+ assert.equal(f.calls.at(-1),'abort');
+ assert.equal(f.prompt.value,'기존 초안');
+});

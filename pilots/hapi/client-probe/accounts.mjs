@@ -22,6 +22,7 @@ export const runStatus=(binary,args,options)=>new Promise(resolve=>{
  execFile(binary,args,{...options,timeout:15000,maxBuffer:65536},(error,stdout,stderr)=>resolve({code:error?error.code:0,missing:error?.code==='ENOENT',stdout,stderr}));
 });
 const openTerminal=path=>new Promise((resolve,reject)=>execFile('/usr/bin/open',['-a','Terminal',path],{timeout:10000},error=>error?reject(Error('Login window unavailable')):resolve()));
+export {config as loadAccountConfig};
 async function config(path,agent){
  const c=JSON.parse(await readFile(path,'utf8'));
  if(!c||typeof c!=='object'||Array.isArray(c))throw Error('Account configuration invalid');

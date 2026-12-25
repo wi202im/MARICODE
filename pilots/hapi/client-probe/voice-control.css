@@ -40,6 +40,8 @@
 #voice-control .vc-mic {width: 100%; min-height: 48px; font-weight: 600; font-size: 16px;}
 #voice-control .vc-mic[aria-pressed=true] {background: #b32538; color: white;}
 #voice-control form {margin: 10px 0;}
+#voice-control form[hidden] {display:none;}
+#voice-control .vc-status {overflow-wrap:anywhere;}
 #voice-control input {padding: 8px 10px; border-radius: 8px; flex: 1; min-width: 0; font-size: 16px;}
 @media(max-width: 560px){
   #voice-control {margin: auto auto 0; width: 100%; max-width: 100%; border-radius: 16px 16px 0 0;}

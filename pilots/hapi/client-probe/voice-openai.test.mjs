@@ -85,3 +85,12 @@ test('OpenAI cancellation before setup and timeout close sockets without sending
     assert.equal(frames.length,0);
   }
 });
+
+test('typed commands reach the same OpenAI model in a single text item without audio frames',async()=>{
+  const {frames,connect,message}=socket();
+  const result=interpretRealtime({key:'mock',text:'뭐라고 했대?',prompt:'test',connect});
+  message(created);message(updated);message(done(call));
+  assert.deepEqual(await result,{action:'result',index:2});
+  assert.deepEqual(frames.slice(1).map(f=>f.type),['conversation.item.create','response.create']);
+  assert.deepEqual(frames[1].item.content,[{type:'input_text',text:'뭐라고 했대?'}]);
+});

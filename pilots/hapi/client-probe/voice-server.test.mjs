@@ -70,7 +70,7 @@ test('voice setup is Mac-only, remote turns need authorization and payment opt-i
   const info=await (await post(remote+'/api/voice/module',{},auth)).json();
   assert.equal(typeof info.activation,'string');
   assert.equal((await config()).voiceActivation,info.activation);
-  assert.equal((await (await fetch(local+'/config',{headers:auth})).json()).voiceActivation,undefined);
+  assert.equal((await (await fetch(local+'/config',{headers:auth})).json()).voiceActivation,info.activation);
   assert.equal((await moduleInfo()).status,200);
   assert.deepEqual(info,{live:true,version,failed:false,remaining:1,activation:info.activation,provider:'google'});
   assert.equal((await post(route,turn,auth)).status,409);
@@ -200,4 +200,62 @@ test('revoked keys immediately close active panels, block module delivery and ke
   assert.equal((await turn()).status,409);
   assert.equal((await post('/api/voice/module',{})).status,409);
   assert.equal(downloads,1);
+});
+
+test('keyless Codex accepts only transcripts from authorized desktop and remote users, sharing a bound provider and budget',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'voice-workspace-'));
+  const environmentPath=join(dir,'env.json');
+  const env=createEnvironment(environmentPath);
+  await env.save({revision:0,roles:{local:true,server:false,remote:false}});
+  const hub=http.createServer((req,res)=>res.writeHead(req.headers.authorization==='Bearer mock'?200:401).end('{}'));
+  await new Promise(r=>hub.listen(0,'127.0.0.1',r));
+  const calls=[],origins=[];
+  const app=createServer({environmentPath,origins,upstream:'http://127.0.0.1:'+hub.address().port,
+    voiceUpdates:createVoiceUpdates(),voiceCheck:async({provider,key})=>{
+      assert.equal(provider,'codex');assert.equal(key,undefined);
+    },voiceInterpret:async({provider,key,text,audio})=>{
+      calls.push({provider,key,text,audio});return {action:'list',filter:'approval'};
+    }});
+  t.after(async()=>{
+    for(const server of [app,hub]){server.closeAllConnections();server.close();}
+    await rm(dir,{recursive:true,force:true});
+  });
+  await new Promise(r=>app.listen(0,'127.0.0.1',r));
+  const local='http://127.0.0.1:'+app.address().port,remote='http://localhost:'+app.address().port;
+  origins.push(remote);
+  const auth={Authorization:'Bearer mock'},mac={'X-Setup-Nonce':app.setupKey};
+  const post=(origin,path,body,headers=auth)=>fetch(origin+path,{method:'POST',body:JSON.stringify(body),
+    headers:{'Content-Type':'application/json',Origin:origin,...headers}});
+  const setup='/api/environment/voice',turn='/api/voice/turn',module='/api/voice/module';
+  const settings={provider:'codex',limit:2};
+  assert.equal((await post(local,setup,{...settings,key:'wrong'},mac)).status,400);
+  assert.equal((await post(local,setup,settings,mac)).status,200);
+  // Re-saving unchanged local settings must not turn off a Mac-only subscription.
+  const save=async(revision,server)=>{
+    const res=await post(local,'/api/environment',{revision,roles:{local:true,server,remote:false}},mac);
+    assert.equal(res.status,200);
+    return (await res.json()).voice;
+  };
+  assert.equal((await save(1,false)).live,true);
+  assert.equal((await post(remote,module,{})).status,403);
+  assert.equal((await post(local,module,{},{})).status,401);
+  assert.equal((await post(local,module,{}, {...auth,Origin:remote})).status,403);
+  const info=await (await post(local,module,{})).json();
+  const {activation,version,provider}=info;
+  assert.equal(provider,'codex');
+  assert.equal((await (await fetch(local+'/config',{headers:auth})).json()).voiceActivation,activation);
+  assert.equal((await fetch(local+'/voice-control.mjs?v='+version)).status,200);
+  const text='내가 결정해 줘야 하는 것만 모아 봐';
+  const input={activation,version,provider,text,requestId:crypto.randomUUID()};
+  for(const bad of [{text:''},{text:'x'.repeat(4001)},{audio:'AAAA'},{text:null},{extra:'unknown'}]){
+    assert.equal((await post(local,turn,{...input,...bad})).status,400);
+  }
+  assert.equal((await post(local,turn,input)).status,200);
+  assert.equal((await save(2,true)).live,true);
+  assert.equal((await post(remote,turn,input)).status,409);
+  assert.equal((await post(remote,turn,{...input,requestId:crypto.randomUUID()})).status,200);
+  assert.equal((await post(local,turn,{...input,requestId:crypto.randomUUID()})).status,429);
+  assert.deepEqual(calls,Array(2).fill({provider:'codex',key:undefined,text,audio:undefined}));
+  assert.equal((await save(3,false)).live,false);
+  assert.equal((await post(local,module,{})).status,409);
 });
