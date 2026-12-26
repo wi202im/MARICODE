@@ -244,7 +244,7 @@ if(workspaceLayout){
       closeVoice=showVoice({
         context:()=>epoch,current:()=>sessionId,rows:voiceRows,open:openVoiceTarget,
         closed:()=>{release();closeVoice=null;},
-        recognition:voiceInput.recognition,recognize:voiceInput.command,interpretText
+        dictating:()=>voiceInput.active,recognition:voiceInput.recognition,recognize:voiceInput.command,interpretText
       },info,{});
       void watchPanel(details,watcher.signal);
     }catch(error){

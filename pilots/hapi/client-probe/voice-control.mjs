@@ -13,7 +13,8 @@ export function resolveCommand(cmd,rows,displayed,current){
   let matches=rows;
   if(cmd.index!==undefined){
     const target=displayed[cmd.index-1];
-    matches=rows.filter(row=>row.id===target?.id);
+    if(!target)throw Error('표시된 목록에서 번호를 골라 주세요. 다음 항목은 ‘더 보기’로 확인할 수 있어요.');
+    matches=rows.filter(row=>row.id===target.id);
     if(!matches.length)throw Error('그 순서의 대화를 확인할 수 없습니다. 목록을 다시 열어 주세요.');
   }else if(cmd.query){
     const query=cmd.query.trim().toLowerCase();
@@ -31,6 +32,26 @@ export function resolveCommand(cmd,rows,displayed,current){
     target.text=cmd.text.trim();
   }
   return target;
+}
+
+// Only the very next attempt can complete an ambiguous command. Take it
+// before starting recognition or interpretation, including failures and cancels.
+export function beginVoiceTurn(memory){
+  const pending=memory.pending;
+  memory.pending=null;
+  return (command,rows,current)=>{
+    const request=chooseTarget(command,pending);
+    const target=resolveCommand(request,rows,memory.rows,current);
+    if(target.action!=='list')return {target};
+    if(request.action!=='list')memory.pending=request;
+    // Freeze the order, but expose ordinals only as each page is rendered.
+    const displayed=memory.rows=[];
+    return {target,request,nextPage(){
+      const page=target.rows.slice(displayed.length,displayed.length+6);
+      displayed.push(...page);
+      return page;
+    }};
+  };
 }
 
 export function voiceMode(info){
@@ -197,15 +218,14 @@ function transcript(panel){
 
 // Only the latest list accepts selections. Older cards remain readable but
 // their numbers can never address a different, newer list.
-function conversationList(rows,container,choose){
+function conversationList(rows,container,nextPage,choose){
   const list=element('section','vc-list');
   list.setAttribute('aria-label','대화 목록');
   const more=element('button','vc-more');
   let shown=0;
   function page(){
-    const end=Math.min(rows.length,shown+6);
-    for(;shown<end;shown++){
-      const row=rows[shown],index=shown+1;
+    for(const row of nextPage()){
+      const index=++shown;
       const button=element('button','');
       button.append(element('span','',index),element('strong','',row.title),
         element('small','',[row.project,row.engine,row.state].filter(Boolean).join(' · ')));
@@ -232,6 +252,9 @@ function conversationList(rows,container,choose){
 export function showVoice(host,info,memory={}){
   const live=voiceMode(info);
   if(!live)throw Error('AI 대화 모드가 꺼져 있습니다. 입력창의 마이크로 받아쓰기를 사용하세요.');
+  // Older API 2 hosts expose dictation state on the composer mic.
+  const dictating=()=>host.dictating?.()??(document.getElementById('voice-input')?.getAttribute('aria-pressed')==='true');
+  if(dictating())throw Error('받아쓰기를 먼저 마쳐 주세요.');
   const panel=dialog(),log=transcript(panel);
   const get=selector=>panel.querySelector(selector);
   const status=get('.vc-status'),mic=get('.vc-mic'),micLabel=get('.vc-mic span');
@@ -242,14 +265,29 @@ export function showVoice(host,info,memory={}){
     available?'브라우저가 음성을 외부 인식 서비스로 보낼 수 있습니다. ':'마이크를 사용할 수 없어 글자로 입력하세요. ';
   get('footer small').textContent=disclosure+'명령 문장을 '+live.label+'에 보내며 구독 사용량이 차감됩니다.'+
     (info.failed?' 화면 업데이트 확인 실패':'');
-  let closed=false,turn=null,finishRecording,timer,tick,pending,retireList,contextAtFold,scroll=0;
+  let closed=false,turn=null,finishRecording,timer,tick,retireList,contextAtFold,scroll=0;
+  const unsent=new Map();
+  let commandOwner=host.current();
   memory.rows=[];
+  memory.pending=null;
   function note(text=''){
     status.textContent=text;
     status.hidden=!text;
   }
   function context(){
     const id=host.current();
+    if(id!==commandOwner){
+      // Both early recognition and typed text belong to the selected session.
+      const previous=input.value;
+      if(previous)unsent.set(commandOwner,previous);
+      input.value=unsent.get(id)??'';
+      unsent.delete(id);
+      commandOwner=id;
+      memory.pending=null;
+      work.hidden=true;
+      if(input.value)note('이 대화에서 보내지 않은 명령을 불러왔어요. 내용을 확인해 주세요.');
+      else if(previous)note('보내지 않은 명령은 원래 대화로 돌아가면 볼 수 있어요.');
+    }
     const current=host.rows().find(r=>r.id===id);
     get('.vc-context span').textContent=current?'현재 대화 · '+current.title:'선택한 대화 없음';
   }
@@ -274,21 +312,26 @@ export function showVoice(host,info,memory={}){
   // Actual dismissal, backgrounding and expiry still destroy the whole session.
   const bar=element('div','');
   bar.id='voice-resume';
-  bar.innerHTML='<button class="vc-return">'+icon('wave')+'AI 대화 이어가기</button><button class="vc-end" aria-label="대화 종료">'+icon('close')+'</button>';
+  bar.innerHTML='<button class="vc-return">'+icon('wave')+'<span role="status">AI 대화 이어가기</span></button><button class="vc-end" aria-label="대화 종료">'+icon('close')+'</button>';
   const launcher=document.getElementById('open-voice');
   function fold(){
     if(turn||!panel.open)return;
     contextAtFold=host.context();
     scroll=get('.vc-content').scrollTop;
     panel.close();
+    bar.querySelector('.vc-return span').textContent='AI 대화 이어가기';
     if(launcher)launcher.hidden=true;
     document.body.prepend(bar);
     bar.querySelector('.vc-return').focus({preventScroll:true});
   }
   function restore(){
     if(closed||panel.open)return;
+    if(dictating()){
+      bar.querySelector('.vc-return span').textContent='받아쓰기를 마친 뒤 다시 눌러 주세요.';
+      return;
+    }
     if(contextAtFold!==host.context()){
-      pending=null;
+      memory.pending=null;
       work.hidden=true;
       note('작업 화면에서 선택한 대화가 바뀌었어요.');
     }
@@ -323,6 +366,9 @@ export function showVoice(host,info,memory={}){
     window.visualViewport?.removeEventListener('resize',resize);
     window.visualViewport?.removeEventListener('scroll',resize);
     memory.rows=[];
+    memory.pending=null;
+    unsent.clear();
+    input.value='';
     bar.remove();
     if(launcher)launcher.hidden=false;
     panel.close();
@@ -341,6 +387,12 @@ export function showVoice(host,info,memory={}){
   async function run(text,intent,spoken=false){
     if(turn||closed||!panel.open)return;
     if(!intent&&info.remaining===0)return;
+    if(commandOwner!==host.current()){
+      note('작업 화면에서 선택한 대화가 바뀌었어요. 대상을 확인해 주세요.');
+      context();
+      return;
+    }
+    const resolve=beginVoiceTurn(memory);
     const origin=host.context(),controller=new AbortController(),{signal}=controller;
     const line=log.begin(text,spoken);
     const active=turn={line,controller,recording:spoken};
@@ -386,18 +438,14 @@ export function showVoice(host,info,memory={}){
       const command=intent??await host.interpretText(text,signal);
       signal.throwIfAborted();
       if(host.context()!==origin)throw Error('작업 화면이 바뀌었어요. 대상을 다시 확인해 주세요.');
-      const request=chooseTarget(command,pending);
       const rows=host.rows();
-      const target=resolveCommand(request,rows,memory.rows,host.current());
-      pending=null;
+      const {target,request,nextPage}=resolve(command,rows,host.current());
       if(target.action==='list'){
         retireList?.();
         retireList=null;
-        memory.rows=target.rows;
         const container=line.answer(voiceReply(target,request));
-        if(request.action!=='list')pending=request;
         if(target.rows.length){
-          retireList=conversationList(target.rows,container,(index,row)=>{
+          retireList=conversationList(target.rows,container,nextPage,(index,row)=>{
             run(index+'. '+row.title,{action:'open',index});
           });
           log.reveal(container);

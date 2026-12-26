@@ -87,8 +87,12 @@ export function createVoiceService(updates,accountConfig,factory=provider=>creat
  async function serve(req,res,url,authorize,assets=updates){
   const path=url.pathname;
   if(path==='/voice-control.mjs'||path==='/voice-control.css'){
-   const pkg=await assets.current();
-   if(!provider||req.method!=='GET'||url.search!=='?v='+pkg.version){res.writeHead(409).end();return;}
+   // A second device can update the channel between opening a panel and fetching
+   // its assets. Retain the verified bundle only for the lifetime of its panels.
+   const current=await assets.current();
+   const pkg=url.search==='?v='+current.version?current:
+    [...panels.values()].find(p=>p.assets===assets&&url.search==='?v='+p.version)?.pkg;
+   if(!provider||req.method!=='GET'||!pkg){res.writeHead(409).end();return;}
    const js=path.endsWith('.mjs');
    res.writeHead(200,{'Content-Type':js?'text/javascript; charset=utf-8':'text/css; charset=utf-8'}).end(js?pkg.js:pkg.css);
    return;
@@ -109,10 +113,11 @@ export function createVoiceService(updates,accountConfig,factory=provider=>creat
   if(!provider||before!==activation||b.activation!==activation)return fail(409,'inactive');
   if(path==='/api/voice/module'){
    if(!only(b,['activation']))return fail(400,'format');
-   const {version,prompt}=await assets.check();
+   const pkg=await assets.check();
+   const {version,prompt}=pkg;
    if(!provider||before!==activation||res.destroyed)return fail(409,'inactive');
    if(panels.size>=8)return fail(429,'busy');
-   const p={id:randomUUID(),owner:owner(req),version,controller:new AbortController(),watchers:new Set()};
+   const p={id:randomUUID(),owner:owner(req),assets,pkg,version,controller:new AbortController(),watchers:new Set()};
    panels.set(p.id,p);resetIdle(p);lease(p);
    const selected=engine;
    p.ready=Promise.resolve().then(()=>selected.open({signal:p.controller.signal,prompt}))
@@ -121,7 +126,7 @@ export function createVoiceService(updates,accountConfig,factory=provider=>creat
    return;
   }
   const p=panels.get(b.panel);
-  if(!p||p.owner!==owner(req)||p.version!==b.version||provider!==b.provider)return fail(409,'expired');
+  if(!p||p.assets!==assets||p.owner!==owner(req)||p.version!==b.version||provider!==b.provider)return fail(409,'expired');
   if(path!=='/api/voice/turn'){
    if(!only(b,panelFields))return fail(400,'format');
    if(path==='/api/voice/watch')return watch(p,res);
@@ -129,7 +134,6 @@ export function createVoiceService(updates,accountConfig,factory=provider=>creat
    return fail(404,'format');
   }
   if(!validTurn(b))return fail(400,'format');
-  if((await assets.current()).version!==p.version||!panels.has(p.id))return fail(409,'expired');
   if(p.pending||used.has(b.requestId))return fail(409,'busy');
   if(used.size>=limit)return fail(429,'limit');
   used.add(b.requestId);p.pending=true;resetIdle(p);

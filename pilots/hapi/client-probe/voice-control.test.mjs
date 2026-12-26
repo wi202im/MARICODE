@@ -71,3 +71,38 @@ test('dialog replies report only the actual outcome and leave approval and sendi
 test('a fresh conversation cannot infer an ordinal until a list has been shown',()=>{
  assert.throws(()=>resolveCommand({action:'open',index:1},rows,[],rows[1].id),/목록/);
 });
+
+test('a cancelled, unclear or unsuccessful follow-up cannot leave an earlier draft pending',async()=>{
+ const {beginVoiceTurn}=await import('./voice-control.mjs');
+ const draft={action:'draft',query:'배포',text:'진행 상황 정리'};
+ const open={action:'open',index:1};
+ for(const next of [null,{action:'clarify'},{action:'result',query:'없는 대상'},{action:'open',index:9}]){
+  const memory={rows:[]};
+  const first=beginVoiceTurn(memory)(draft,rows,'B');
+  first.nextPage();
+  const aborted=beginVoiceTurn(memory);
+  if(next)assert.throws(()=>aborted(next,rows,'B'));
+  assert.deepEqual(beginVoiceTurn(memory)(open,rows,'B').target,{action:'open',id:'A'});
+ }
+ const memory={rows:[]};
+ beginVoiceTurn(memory)(draft,rows,'B').nextPage();
+ assert.deepEqual(beginVoiceTurn(memory)(open,rows,'B').target,{action:'draft',id:'A',text:draft.text});
+ assert.equal(beginVoiceTurn(memory)(open,rows,'B').target.action,'open');
+});
+test('ordinals only address pages that have been displayed, even after a refresh',async()=>{
+ const {beginVoiceTurn}=await import('./voice-control.mjs');
+ const all=Array.from({length:10},(_,i)=>({id:String(i+1),title:'대화 '+(i+1)})),memory={rows:[]};
+ const list=beginVoiceTurn(memory)({action:'list'},all,'1');
+ const draft={action:'draft',index:8,text:'실패 원인 검토'};
+ assert.equal(list.nextPage().length,6);
+ assert.throws(()=>beginVoiceTurn(memory)(draft,all,'1'),/더 보기/);
+ assert.equal(list.nextPage().length,4);
+ assert.equal(beginVoiceTurn(memory)(draft,[...all].reverse(),'1').target.id,'8');
+ const replacement=beginVoiceTurn(memory)({action:'list'},all,'1');
+ replacement.nextPage();
+ assert.throws(()=>beginVoiceTurn(memory)(draft,all,'1'),/더 보기/);
+});
+test('if ordinary dictation starts while the module loads the dialog cannot mount',async()=>{
+ const {showVoice}=await import('./voice-control.mjs');
+ assert.throws(()=>showVoice({dictating:()=>true},{live:true,provider:'codex'}),/받아쓰기/);
+});

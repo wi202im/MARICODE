@@ -65,6 +65,31 @@ export const scenarios=[
     await ui.click('.vc-mic');
     if(globalThis.uxVoice.turns!==turns||!await ui.evaluate("document.querySelector('#voice-control input').value==='두 번째 거 열어'&&document.getElementById('prompt').value==='실패 원인 확인해 줘'&&document.querySelectorAll('.vc-turn').length===3&&!document.querySelector('.vc-status').hidden"))throw Error('자동 종료된 음성 처리 오류');
   }],
+  ['접은 동안 대화를 바꾸면 검토 중인 명령을 원래 대화에만 보관',async ui=>{
+    const turns=globalThis.uxVoice.turns;
+    await ui.click('.vc-fold');
+    await ui.evaluate(`window.changeVoiceSession=id=>{const s=document.getElementById('session-select');s.value=id;s.dispatchEvent(new Event('change'))};window.firstVoiceId=document.getElementById('session-select').value;changeVoiceSession('${ids.claude}');true`);
+    await ui.wait(900);
+    await ui.click('.vc-return');
+    if(!await ui.evaluate("document.getElementById('session-select').value!==firstVoiceId&&!document.querySelector('#voice-control input').value"))throw Error('이전 명령이 다른 대화로 넘어감');
+    await ui.click('#voice-control form button');
+    if(globalThis.uxVoice.turns!==turns)throw Error('다른 대화로 명령 전송');
+    await ui.click('.vc-fold');
+    await ui.evaluate("changeVoiceSession(firstVoiceId);true");
+    await ui.wait(900);
+    await ui.click('.vc-return');
+    if(!await ui.evaluate("document.querySelector('#voice-control input').value==='두 번째 거 열어'&&document.getElementById('prompt').value==='실패 원인 확인해 줘'"))throw Error('원래 대화의 명령 또는 초안 누락');
+  }],
+  ['작업 채팅에서 받아쓰는 동안에는 대화창 복귀 보류',async ui=>{
+    await ui.click('.vc-fold');
+    await ui.evaluate("SpeechRecognition.prototype.start=function(){this.onstart()};SpeechRecognition.prototype.stop=function(){this.onend()};true");
+    await ui.click('#voice-input');
+    await ui.click('.vc-return');
+    if(!await ui.evaluate("!document.querySelector('#voice-control').open&&document.getElementById('voice-input').getAttribute('aria-pressed')==='true'&&document.querySelector('#voice-resume').textContent.includes('받아쓰기')"))throw Error('받아쓰기와 대화창 충돌');
+    await ui.click('#voice-input');
+    await ui.click('.vc-return');
+    await ui.expectVisible('.vc-mic');
+  }],
   ['Mac에서 모드를 끄면 녹음 중단과 패널 닫기, 기존 초안 보존',async ui=>{
     await ui.evaluate("SpeechRecognition.prototype.start=function(){this.onstart()};SpeechRecognition.prototype.abort=function(){window.ended=true};true");
     await ui.click('.vc-mic');

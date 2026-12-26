@@ -8,7 +8,7 @@ import {createServer} from './server.mjs';
 import {createEnvironment} from './environment.mjs';
 import {createVoiceUpdates} from './voice-updates.mjs';
 
-async function fixture(t,{remoteEnabled=true,idleMs}={}){
+async function fixture(t,{remoteEnabled=true,idleMs,voiceUpdates=createVoiceUpdates()}={}){
  const dir=await mkdtemp(join(tmpdir(),'voice-server-'));
  const environmentPath=join(dir,'env.json');
  await createEnvironment(environmentPath).save({revision:0,roles:{local:true,server:remoteEnabled,remote:false}});
@@ -20,6 +20,7 @@ async function fixture(t,{remoteEnabled=true,idleMs}={}){
   async check(){state.checks++;await state.check?.();},
   async open({signal,prompt}){
    assert.ok(prompt);const session=++state.opened;
+   (state.prompts??=[]).push(prompt);
    signal.addEventListener('abort',()=>state.closed++,{once:true});
    await state.prepare?.();
    return async text=>{
@@ -30,7 +31,7 @@ async function fixture(t,{remoteEnabled=true,idleMs}={}){
   }
  });
  const app=createServer({environmentPath,origins,upstream:'http://127.0.0.1:'+hub.address().port,
-   voiceUpdates:createVoiceUpdates(),voiceFactory,voiceIdleMs:idleMs});
+   voiceUpdates,voiceFactory,voiceIdleMs:idleMs});
  t.after(async()=>{
   for(const server of [app,hub]){server.closeAllConnections();server.close();}
   await rm(dir,{recursive:true,force:true});
@@ -103,6 +104,34 @@ test('separate per-panel contexts, one dispatch per request, no sharing across d
  const c=await open();assert.equal(c.provider,'agy');
  assert.equal((await send('turn',cmd(c))).status,429);
  await setup({enabled:false});assert.equal(state.closed,3);
+});
+test('remote updates pin the prompt, script and stylesheet until each open panel closes',async t=>{
+ const first={version:901,prompt:'first',js:'original JS',css:'original CSS'};
+ const second={version:902,prompt:'second',js:'new JS',css:'new CSS'};
+ let current=first;
+ const voiceUpdates={check:async()=>current,current:async()=>current};
+ const {setup,open,send,cmd,local,remote,state}=await fixture(t,{voiceUpdates});
+ await setup();
+ const a=await open(remote);
+ assert.equal((await send('turn',cmd(a),remote)).status,200);
+ current=second;
+ const b=await open(remote);
+ assert.equal(b.version,second.version);
+ assert.equal((await send('turn',cmd(b),remote)).status,200);
+ assert.equal((await send('turn',cmd(a),remote)).status,200);
+ assert.equal((await send('turn',cmd({...a,version:b.version}),remote)).status,409);
+ assert.deepEqual(state.prompts,['first','second']);
+ assert.deepEqual(state.calls.map(c=>c.session),[1,2,1]);
+ const asset=(site,version,ext)=>fetch(site+'/voice-control.'+ext+'?v='+version);
+ for(const [ext,key] of [['mjs','js'],['css','css']]){
+  assert.equal(await (await asset(remote,a.version,ext)).text(),first[key]);
+  assert.equal(await (await asset(remote,b.version,ext)).text(),second[key]);
+  assert.equal((await asset(local,a.version,ext)).status,409);
+ }
+ assert.equal((await send('close',a,remote)).status,200);
+ assert.equal((await asset(remote,a.version,'mjs')).status,409);
+ assert.equal((await send('turn',cmd(a),remote)).status,409);
+ assert.equal((await send('turn',cmd(b),remote)).status,200);
 });
 test('inactivity discards the conversation without disabling dictation or keeping it alive on watches',async t=>{
  const {state,open,config,setup,send,cmd}=await fixture(t,{idleMs:80});
