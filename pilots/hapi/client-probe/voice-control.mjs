@@ -22,7 +22,8 @@ export function resolveCommand(cmd,rows,displayed,current){
   }else if(cmd.action!=='list')matches=rows.filter(row=>row.id===current);
   if(cmd.action==='list'){
     const state={working:'작업 중',approval:'승인 필요'}[cmd.filter];
-    return {action:'list',rows:state?matches.filter(row=>row.state===state):matches};
+    const unknown=state?matches.filter(row=>['상태 확인 필요','확인 중'].includes(row.state)).length:0;
+    return {action:'list',rows:state?matches.filter(row=>row.state===state):matches,...(unknown?{unknown}:{})};
   }
   if(!matches.length)throw Error('대상을 찾을 수 없습니다. 대화 목록을 확인해 주세요.');
   if(matches.length>1)return {action:'list',rows:matches};
@@ -66,11 +67,11 @@ export function voiceReply(target,intent,title){
   const name='“'+title+'”';
   switch(target.action){
     case 'list': {
-      const count=target.rows.length;
+      const count=target.rows.length,unsure=target.unknown?' '+target.unknown+'개는 상태를 확인하지 못했어요.':'';
       const kind={approval:'승인이 필요한 대화',working:'작업 중인 대화'}[intent.filter]??'대화';
-      if(!count)return (intent.query?'조건에 맞는 대화':kind)+'가 없어요.';
+      if(!count)return (intent.query?'조건에 맞는 대화':kind)+'가 없어요.'+unsure;
       if(intent.action!=='list')return '어느 대화에서 진행할까요? 번호를 말하거나 목록에서 골라 주세요.';
-      return (intent.query?'조건에 맞는 ': '')+kind+'가 '+count+'개 있어요.';
+      return (intent.query?'조건에 맞는 ': '')+kind+'가 '+count+'개 있어요.'+unsure;
     }
     case 'open':return name+' 대화를 열었어요.';
     case 'result':return name+'의 최근 답변이에요.';

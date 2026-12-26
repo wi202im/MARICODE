@@ -68,6 +68,26 @@ test('dialog replies report only the actual outcome and leave approval and sendi
  }
  assert.throws(()=>voiceReply({action:'approve'}));
 });
+test('approval and working replies count unchecked conversations separately within the search',async()=>{
+ const {voiceReply}=await import('./voice-control.mjs');
+ const unchecked=[
+  {id:'D',title:'배포',state:'확인 중'},
+  {id:'E',title:'검토',state:'상태 확인 필요'}
+ ];
+ const all=[rows[0],rows[2],...unchecked];
+ for(const [filter,kind,match] of [['approval','승인이 필요한 대화',rows[0]],['working','작업 중인 대화',rows[2]]]){
+  const intent={action:'list',filter};
+  const none=resolveCommand(intent,unchecked,[],null);
+  assert.equal(voiceReply(none,intent),kind+'가 없어요. 2개는 상태를 확인하지 못했어요.');
+  const result=resolveCommand(intent,all,[],null);
+  assert.deepEqual(result.rows,[match]);
+  assert.equal(voiceReply(result,intent),kind+'가 1개 있어요. 2개는 상태를 확인하지 못했어요.');
+  const search={...intent,query:'검토'};
+  assert.equal(voiceReply(resolveCommand(search,all,[],null),search),'조건에 맞는 대화가 없어요. 1개는 상태를 확인하지 못했어요.');
+  assert.equal(voiceReply(resolveCommand(intent,[match],[],null),intent),kind+'가 1개 있어요.');
+ }
+ assert.deepEqual(resolveCommand({action:'list',filter:'all'},all,[],null),{action:'list',rows:all});
+});
 test('a fresh conversation cannot infer an ordinal until a list has been shown',()=>{
  assert.throws(()=>resolveCommand({action:'open',index:1},rows,[],rows[1].id),/목록/);
 });
