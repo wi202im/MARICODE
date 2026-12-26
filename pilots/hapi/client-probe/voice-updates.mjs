@@ -11,7 +11,7 @@ export function signedContent({api,version,js,css,prompt}){
 }
 
 export function verifyModule(pkg,key=pinnedKey){
-  if(pkg.api!==1||!Number.isSafeInteger(pkg.version)||pkg.version<1||
+  if(pkg.api!==2||!Number.isSafeInteger(pkg.version)||pkg.version<1||
      ![pkg.js,pkg.css,pkg.prompt,pkg.signature].every(v=>typeof v==='string'&&v.length>0)||
      !verify(null,signedContent(pkg),key,Buffer.from(pkg.signature,'base64'))){
     throw Error('음성 모듈 서명 또는 호환 버전을 확인하지 못했습니다.');

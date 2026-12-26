@@ -8,13 +8,13 @@ import {createVoiceUpdates, signedContent, verifyModule} from './voice-updates.m
 
 test('voice update authenticates code, style, prompt, API and version together', () => {
   const {publicKey, privateKey}=generateKeyPairSync('ed25519');
-  const pkg={api:1, version:2, js:'export function mount(){}', css:'dialog{}', prompt:'test'};
+  const pkg={api:2, version:2, js:'export function mount(){}', css:'dialog{}', prompt:'test'};
   pkg.signature=sign(null, signedContent(pkg), privateKey).toString('base64');
   assert.ok(verifyModule(pkg, publicKey));
   for(const field of ['js','css','prompt','version','signature']){
     assert.throws(()=>verifyModule({...pkg,[field]:field==='version'?3:'modified'}, publicKey));
   }
-  pkg.api=2;
+  pkg.api=1;
   pkg.signature=sign(null, signedContent(pkg), privateKey).toString('base64');
   assert.throws(()=>verifyModule(pkg, publicKey));
 });
@@ -27,7 +27,7 @@ test('one update per check, verified cache survives offline restart, rollback an
   let version=bundled+2, calls=0;
   const load=async()=>{
     calls++;
-    const pkg={version,api:1,js:'new',css:'style',prompt:'test'};
+    const pkg={version,api:2,js:'new',css:'style',prompt:'test'};
     return {...pkg,signature:sign(null,signedContent(pkg),privateKey).toString('base64')};
   };
   const cache=join(dir,'cache.json');

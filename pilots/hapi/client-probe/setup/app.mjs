@@ -12,7 +12,6 @@ function impact(){$('save').disabled=busy||!state;$('impact').textContent=$('ser
 async function load(){if(!setupKey)throw Error('이 설정 화면은 Mac 앱 메뉴의 ‘이 Mac의 설정…’에서 열어 주세요.');const r=await fetch('/api/environment',{headers:{'X-Setup-Nonce':setupKey}});if(r.status===403)throw Error('설정 화면 연결이 만료됐습니다. Mac 앱 메뉴의 ‘이 Mac의 설정…’에서 다시 열어 주세요.');if(!r.ok)throw Error('설정을 읽지 못했습니다. 저장된 파일을 임의로 초기화하지 않습니다.');state=await r.json();cleanStartNotice();renderReset();checkedProviders=null;checkedRunner=null;progress();$('server').checked=state.roles.server;impact();$('title').textContent=state.configured?'이 컴퓨터의 작업 방식':'처음 시작하는 Maricode';$('saved').hidden=!state.configured;$('ai').hidden=!state.roles.local;$('runner').hidden=!state.roles.local||!state.runnerSetupAvailable;$('runner-prepare').disabled=true;$('runner-start').disabled=true;$('runner-stop').disabled=true;$('runner-reprepare').disabled=true;$('ai-list').replaceChildren();$('registration').hidden=state.aiRegistrationAvailable!==true;$('path-list').replaceChildren();$('check-ai').disabled=state.aiConfigurationRegistered!==true;$('ai-configuration').textContent=state.aiConfigurationRegistered===true?'이 머신의 기존 AI 실행 환경이 등록돼 있습니다. 아래에서 실제 설치·로그인 상태를 확인하세요. 등록만으로 실행 준비가 완료된 것은 아닙니다.':'이 머신의 AI 실행 환경이 아직 등록되지 않았습니다. 새 Mac의 CLI 설치·실행 경로 등록은 현재 자동 지원하지 않습니다. 역할 저장이나 계정 로그인만으로 준비가 완료되지 않습니다.';
  $('voice-settings').hidden=!state.roles.local;
  $('voice-needs-server').hidden=state.roles.server;
- $('voice-key').value='';
  showVoiceSetting(state.voice,state.voice.provider??'codex');
  for(const link of document.querySelectorAll('.page-nav a')){link.hidden=link.getAttribute('href')==='/workspace'&&!state.roles.local;}
  $('summary').textContent=`이 Mac에서 작업${state.roles.server?' · 다른 기기 접속 허용':''} · 설정 버전 ${state.revision}`;
@@ -24,69 +23,43 @@ $('roles').onsubmit=e=>{e.preventDefault();const roles=chosen();action(async()=>
 $('reload').onclick=()=>action(async()=>{await load();$('status').textContent='서버에 저장된 설정을 불러왔습니다.';});
 action(load);
 
-const voiceServices={
-  codex:{name:'기본 · ChatGPT 구독 (Codex)',site:'Codex'},
-  google:{name:'Google Gemini Live',key:'Gemini API 키',link:'https://aistudio.google.com/apikey',site:'Google AI Studio'},
-  openai:{name:'OpenAI GPT Realtime',key:'OpenAI API 키',link:'https://platform.openai.com/api-keys',site:'OpenAI Platform'}
-};
+const voiceServices={codex:'ChatGPT (Codex)',agy:'Google Gemini (Antigravity)'};
 function showVoiceSetting(voice,selected,reason){
   state.voice=voice;
-  const {live,used,limit,provider,configured}=voice;
-  const subscription=selected==='codex';
-  const service=voiceServices[selected],saved=configured.includes(selected);
-  const status=$('voice-setting-status');
+  const {live,used,limit,provider,idleMinutes}=voice;
+  const name=voiceServices[selected],status=$('voice-setting-status');
   const errors={
-    limit:'한도는 1~1,000 사이의 정수로 입력하세요.',
-    format:service.site+'에서 발급한 키인지 확인하세요.',
-    access:subscription?'이 Mac의 AI 연결에서 Codex 설정 폴더와 ChatGPT 구독 로그인을 확인하세요.':service.name+' 키 또는 모델 접근 권한을 확인하세요.',
-    quota:service.site+'의 사용 한도와 결제 설정을 확인하세요.',
+    limit:'종료 시간은 1~30분, 한도는 1~1,000회로 입력하세요.',
+    access:selected==='agy'?'Google 계정 연결을 확인하고 Antigravity의 추가 크레딧과 사용자 훅을 꺼 주세요.':
+      '이 Mac의 AI 연결에서 Codex 설정 폴더와 ChatGPT 구독 로그인을 확인하세요.',
+    quota:name+'의 구독 사용 한도를 확인하세요.',
     changed:'설정이 바뀌었습니다. 저장 상태를 다시 확인하세요.',
-    timeout:service.name+' 연결 시간이 초과됐습니다.',
-    network:subscription?'Codex 연결과 설치 버전을 확인하세요.':service.name+' 연결에 실패했습니다. 네트워크와 API 키를 확인하세요.'
+    timeout:name+' 응답 시간이 초과됐습니다.',
+    network:name+'의 연결과 설치 버전을 확인하세요.'
   };
-  const label=live?voiceServices[provider].name+' 사용 중':'꺼짐';
+  const label=live?voiceServices[provider]+' 사용 중':'AI 대화 꺼짐';
   $('voice-badge').textContent=label;
   $('voice-provider').value=selected;
-  for(const option of $('voice-provider').options){
-    option.textContent=voiceServices[option.value].name+
-      (provider===option.value?' · 사용 중':configured.includes(option.value)?' · 키 등록됨':'');
-  }
-  $('voice-key-field').hidden=$('voice-paid').hidden=subscription;
-  $('voice-subscription').hidden=!subscription;
-  if(!subscription){
-    $('voice-key-label').textContent=service.key;
-    $('voice-key-link').textContent=service.site+'에서 발급 ↗';
-    $('voice-key-link').href=service.link;
-  }
-  $('voice-disable').disabled=!live&&!configured.length;
-  $('voice-disable').textContent=configured.length?'끄고 모든 키 지우기':'음성 조작 끄기';
-  $('voice-key').value='';
-  $('voice-key').placeholder=saved?'비워 두면 등록한 키를 사용합니다':'키 붙여넣기';
-  $('voice-enable').textContent=live
-    ?provider===selected?'연결 확인 후 변경':'연결 확인 후 전환'
-    :subscription?'구독 로그인 확인 후 켜기':'연결 확인 후 켜기';
+  $('voice-subscription').textContent='확정한 명령 문장을 '+name+'에 보내며 구독 사용량이 차감됩니다. 이 Mac과 연결 기기가 한도를 공유하며 실패한 해석도 포함됩니다. '+(selected==='agy'?'Google 계정으로 로그인한 공식 agy가 필요합니다. CLI에 명령 기록이 남을 수 있습니다.':'이 Mac의 AI 연결에서 ChatGPT로 로그인한 Codex가 필요합니다.');
+  $('voice-disable').disabled=!live;
+  $('voice-enable').textContent=live?(provider===selected?'구독 확인 후 변경':'구독 확인 후 전환'):'구독 확인 후 켜기';
   $('voice-limit').value=limit;
+  $('voice-idle').value=idleMinutes;
   status.dataset.error=String(!!reason);
   status.textContent=(reason?(errors[reason]??errors.network)+' ':'')+label+' · 이번 실행 '+used+' / '+limit+'회 사용'+
-    (live?(used>=limit?' · 한도에 도달했습니다.':' · 작업 공간에서 ‘음성 조작’을 여세요.'):' · 입력창의 받아쓰기만 사용할 수 있습니다.');
+    (live?(used>=limit?' · 한도에 도달했습니다.':' · 작업 공간에서 ‘AI 대화 모드’를 여세요.'):' · 입력창에서 받아쓸 수 있습니다.');
 }
 async function configureVoice(enable){
-  const input=$('voice-key'),limit=$('voice-limit'),status=$('voice-setting-status'),select=$('voice-provider');
-  const provider=select.value,key=provider==='codex'?'':input.value.trim();
-  if(enable&&provider!=='codex'&&!key&&!state.voice.configured.includes(provider)){
-    status.textContent=voiceServices[provider].key+'를 입력하세요.';
-    input.focus();
-    return;
-  }
-  if(enable&&!limit.reportValidity())return;
-  input.value='';
+  const idle=$('voice-idle'),limit=$('voice-limit'),status=$('voice-setting-status'),select=$('voice-provider');
+  const provider=select.value;
+  if(enable&&(!limit.reportValidity()||!idle.reportValidity()))return;
   status.dataset.error='false';
-  status.textContent=enable?voiceServices[provider].name+'에 연결하는 중…':'음성 조작을 끄는 중…';
-  select.disabled=input.disabled=limit.disabled=$('voice-disable').disabled=$('voice-enable').disabled=true;
+  status.textContent=enable?voiceServices[provider]+' 구독을 확인하는 중…':'대화 모드를 끄는 중…';
+  select.disabled=idle.disabled=limit.disabled=$('voice-disable').disabled=$('voice-enable').disabled=true;
   try{
     const result=await fetch('/api/environment/voice',{
       method:'POST',headers:{'Content-Type':'application/json','X-Setup-Nonce':setupKey},
-      body:JSON.stringify(enable?{provider,key:key||undefined,limit:limit.valueAsNumber}:{key:''}),signal:AbortSignal.timeout(13000)
+      body:JSON.stringify(enable?{provider,idleMinutes:idle.valueAsNumber,limit:limit.valueAsNumber}:{enabled:false}),signal:AbortSignal.timeout(30000)
     });
     const voice=await result.json();
     if(typeof voice.live!=='boolean'||(!result.ok&&!voice.reason))throw Error();
@@ -95,15 +68,15 @@ async function configureVoice(enable){
     status.textContent='적용 여부를 확인하지 못했습니다. ‘저장 상태 다시 확인’을 눌러 주세요.';
     status.dataset.error='true';
     $('voice-disable').disabled=false;
-  }finally{select.disabled=input.disabled=limit.disabled=$('voice-enable').disabled=false;}
+  }finally{select.disabled=idle.disabled=limit.disabled=$('voice-enable').disabled=false;}
 }
-$('voice-provider').onchange=event=>showVoiceSetting(state.voice,event.target.value);
+$('voice-provider').onchange=event=>{
+  const idle=$('voice-idle').value,limit=$('voice-limit').value;
+  showVoiceSetting(state.voice,event.target.value);
+  $('voice-idle').value=idle;$('voice-limit').value=limit;
+};
 $('voice-enable').onclick=()=>action(()=>configureVoice(true));
 $('voice-disable').onclick=()=>action(()=>configureVoice(false));
-$('remote-voice').addEventListener('toggle',()=>{
-  if(!$('remote-voice').open)$('voice-key').value='';
-});
-window.addEventListener('pagehide',()=>{$('voice-key').value='';});
 
 let accountBusy=false;
 async function accounts(){

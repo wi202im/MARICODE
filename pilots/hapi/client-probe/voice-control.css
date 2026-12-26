@@ -12,7 +12,8 @@
 #voice-control[open] {display: flex; flex-direction: column;}
 #voice-control::backdrop {background: #080d17a6;}
 #voice-control header, #voice-control footer {padding: 14px 18px; flex: none;}
-#voice-control header {display: flex; align-items: center; justify-content: space-between; padding-block: 8px;}
+#voice-control header {display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-block: 12px;}
+#voice-control .vc-engine {display:block; margin-top:4px;}
 #voice-heading {font-size: 16px; color: var(--emphasis); margin: 0;}
 #voice-control button {min-height: 40px; border-radius: 8px;}
 #voice-control .vc-close {font-size: 24px; min-width: 40px;}

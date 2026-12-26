@@ -7,8 +7,8 @@ async function expectPinnedPrompt(ui){
  if(!visible)throw Error('상단 요약이 보이는 위치에 없음');return {changes:1};
 }
 export const scenarios=[
- {name:'원격 음성 조작',goal:'키 확인 전·거부·해제 시 받아쓰기만 남고, 확인된 동안만 명령을 처리한다',remote:true,steps:[
-  ['키가 없으면 입력창 마이크만 표시',async ui=>{
+ {name:'AI 대화 모드',goal:'구독 확인 전·거부·해제 시 받아쓰기만 남고, 확인된 동안만 명령을 처리한다',remote:true,steps:[
+  ['켜기 전에는 입력창 마이크만 표시',async ui=>{
     await ui.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
     await ui.send('Page.addScriptToEvaluateOnNewDocument',{source:`window.confirm=()=>true;window.SpeechRecognition=class{
       start(){this.onstart();this.onresult({results:[[{transcript:'두 번째 거 열어'}]]});this.onend();}
@@ -19,17 +19,19 @@ export const scenarios=[
     await ui.login();
     await ui.wait(900);
     await ui.expectVisible('#voice-input');
-    if(await ui.evaluate("!!document.querySelector('#open-voice,#voice-control')"))throw Error('키 없이 음성 조작이 열림');
+    if(await ui.evaluate("!!document.querySelector('#open-voice,#voice-control')"))throw Error('활성화 전 AI 대화가 열림');
   }],
-  ['키 거부 후에도 받아쓰기는 대화를 옮기지 않고 글자만 입력',async ui=>{
-    if(await globalThis.uxVoice.configure('synthetic-invalid-key')!==502)throw Error('키 거부 실패');
+  ['구독 거부 후에도 받아쓰기는 대화를 옮기지 않고 글자만 입력',async ui=>{
+    globalThis.uxVoice.reject=true;
+    try{if(await globalThis.uxVoice.configure('agy')!==502)throw Error('구독 거부 실패');}
+    finally{globalThis.uxVoice.reject=false;}
     await ui.evaluate("window.originalTitle=document.getElementById('title').textContent;document.getElementById('refresh-list').click();true");
     await ui.wait(450);
     await ui.click('#voice-input');
     if(!await ui.evaluate("!document.getElementById('open-voice')&&document.getElementById('title').textContent===originalTitle&&document.getElementById('prompt').value==='두 번째 거 열어'"))throw Error('받아쓰기 분리 실패');
   }],
   ['연결 확인 후 같은 화면에서 작업 중 목록 조회',async ui=>{
-    if(await globalThis.uxVoice.configure('synthetic-live-test')!==200)throw Error('키 활성화 실패');
+    if(await globalThis.uxVoice.configure('agy')!==200)throw Error('Gemini 활성화 실패');
     await ui.evaluate("document.getElementById('refresh-list').click();true");
     await ui.expectVisible('#open-voice');
     await ui.click('#open-voice');
@@ -40,7 +42,7 @@ export const scenarios=[
     globalThis.uxVoice.intent={action:'open',index:2};
     await ui.evaluate("window.expectedTitle=document.querySelector('#voice-control section button:nth-child(2) strong').textContent;document.querySelector('#voice-control input').value='두 번째 거 열어';true");
     await ui.click('#voice-control form button');
-    if(!await ui.evaluate("!document.querySelector('#voice-control')&&document.getElementById('title').textContent.includes(expectedTitle)"))throw Error('선택 대상 불일치');
+    if(globalThis.uxVoice.provider!=='agy'||!await ui.evaluate("!document.querySelector('#voice-control')&&document.getElementById('title').textContent.includes(expectedTitle)"))throw Error('선택 대상 불일치');
   }],
   ['지시 내용을 초안에 넣고 전송은 보류',async ui=>{
     await ui.click('#open-voice');
@@ -50,25 +52,25 @@ export const scenarios=[
     await ui.click('#voice-control form button');
     if(globalThis.uxHub.hits.slice(before).some(call=>call.startsWith('POST ')&&!call.endsWith('/messages/queued-state'))||!await ui.evaluate("document.getElementById('prompt').value==='실패 원인 확인해 줘'"))throw Error('초안 확인 실패');
   }],
-  ['Mac에서 키를 해제하면 녹음 중단과 패널 닫기, 기존 초안 보존',async ui=>{
+  ['Mac에서 모드를 끄면 녹음 중단과 패널 닫기, 기존 초안 보존',async ui=>{
     await ui.click('#open-voice');
-    await ui.evaluate("window.ctx=new AudioContext();window.voiceStream=ctx.createMediaStreamDestination().stream;navigator.mediaDevices.getUserMedia=async()=>voiceStream;true");
+    await ui.evaluate("SpeechRecognition.prototype.start=function(){this.onstart()};SpeechRecognition.prototype.abort=function(){window.ended=true};true");
     await ui.click('.vc-mic');
     await ui.expectVisible('.vc-cancel');
     if(await globalThis.uxVoice.configure('')!==200)throw Error('해제 실패');
     await ui.wait(650);
-    if(!await ui.evaluate("voiceStream.getAudioTracks()[0].readyState==='ended'&&!document.querySelector('#voice-control,#open-voice')&&document.getElementById('prompt').value==='실패 원인 확인해 줘'"))throw Error('해제 후 상태 오류');
+    if(!await ui.evaluate("window.ended&&!document.querySelector('#voice-control,#open-voice')&&document.getElementById('prompt').value==='실패 원인 확인해 줘'"))throw Error('해제 후 상태 오류');
     await ui.expectVisible('#voice-input');
   }]
  ]},
  ...[false,true].map(remote=>{
    const sentence='내가 있어야 다음으로 넘어갈 수 있는 애들만 추려 봐';
    let count;
-   return {name:'원격 음성 조작 · 구독 · '+(remote?'모바일':'Mac'),goal:'키 없이 모의 음성 인식 결과를 Codex로 보내고 허용된 명령만 적용한다',steps:[
+   return {name:'AI 대화 모드 · 구독 · '+(remote?'모바일':'Mac'),goal:'키 없이 모의 음성 인식 결과를 Codex로 보내고 허용된 명령만 적용한다',steps:[
      ['기본 서비스에서 API 키 없이 구독 로그인 확인',async ui=>{
        await ui.goto(globalThis.uxVoice.local+'/setup#setup='+globalThis.uxSetupKey);
        await ui.click('#remote-voice summary');
-       if(!await ui.evaluate("document.getElementById('voice-provider').value==='codex'&&!document.getElementById('voice-key').offsetWidth"))throw Error('기본 구독 화면 오류');
+       if(!await ui.evaluate("document.getElementById('voice-provider').value==='codex'&&!document.getElementById('voice-key')&&document.getElementById('voice-idle').value==='5'"))throw Error('기본 구독 화면 오류');
        await ui.evaluate("document.querySelector('#voice-limit').value=50;true");
        await ui.click('#voice-enable');
        if(!await ui.evaluate("document.getElementById('voice-badge').textContent.includes('Codex')&&!document.getElementById('voice-disable').disabled"))throw Error('구독 활성화 실패');
@@ -89,6 +91,7 @@ export const scenarios=[
        await ui.login();
        await ui.wait(900);
        await ui.click('#open-voice');
+       if(!await ui.evaluate("document.querySelector('.vc-engine').textContent.includes('5분')&&document.querySelector('#voice-control footer small').textContent.includes('구독 사용량')"))throw Error('자동 종료 또는 사용량 안내 누락');
        count=globalThis.uxVoice.turns;
        await ui.click('.vc-mic');
        if(globalThis.uxVoice.turns!==count||!await ui.evaluate(`document.querySelector('.vc-status').textContent.includes('${sentence}')`))throw Error('녹음 중 전송 또는 표시 실패');
@@ -100,76 +103,28 @@ export const scenarios=[
        if(result.turns!==count+1||result.provider!=='codex'||result.transcript!==sentence)throw Error('구독 해석 요청 불일치');
        if(!await ui.evaluate("document.querySelectorAll('#voice-control section button').length>0&&[...document.querySelectorAll('#voice-control section small')].every(e=>e.textContent.includes('승인 필요'))&&!document.getElementById('prompt').value"))throw Error('승인 목록 표시 실패');
      }],
+     ['승인 대기 목록의 두 번째 결과를 같은 세션에서 확인',async ui=>{
+       const before=globalThis.uxVoice.opened;
+       globalThis.uxVoice.intent={action:'result',index:2};
+       await ui.evaluate("window.second=document.querySelector('#voice-control section button:nth-child(2) strong').textContent;document.querySelector('#voice-control input').value='그중 두 번째는 뭐라고 했어?';true");
+       await ui.click('#voice-control form button');
+       await ui.wait(500);
+       if(globalThis.uxVoice.opened!==before||globalThis.uxVoice.turns!==count+2||!await ui.evaluate("document.querySelector('.vc-scope').textContent.includes(second)&&document.querySelector('.vc-answer:not([hidden])').textContent.length>0"))throw Error('두 번째 결과 확인 실패');
+     }],
+     ['같은 세션에서 후속 명령 해석',async ui=>{
+       const before=globalThis.uxVoice.opened;
+       globalThis.uxVoice.intent={action:'list',filter:'working'};
+       await ui.evaluate("document.querySelector('#voice-control input').value='그럼 작업 중인 건?';true");
+       await ui.click('#voice-control form button');
+       if(globalThis.uxVoice.opened!==before||globalThis.uxVoice.turns!==count+3||!await ui.evaluate("document.querySelectorAll('#voice-control section button').length===2"))throw Error('후속 명령 실패');
+     }],
      ['구독 모드 해제 후 받아쓰기 보존',async ui=>{
        await globalThis.uxVoice.configure('');
        await ui.wait(600);
-       if(await ui.evaluate("!!document.querySelector('#open-voice,#voice-control')"))throw Error('명령 화면이 남음');
+       if(globalThis.uxVoice.opened!==globalThis.uxVoice.closed||await ui.evaluate("!!document.querySelector('#open-voice,#voice-control')"))throw Error('명령 화면 또는 세션이 남음');
        await ui.expectVisible('#voice-input');
      }]
    ]};
- }),
- ...['google','openai'].map(provider=>{
- const label=provider==='google'?'Gemini Live':'GPT Realtime';
- let used;
- return {name:'원격 음성 조작 · '+label,goal:'서버 설정부터 음성 한 턴까지 모의 '+label+'로 확인한다',steps:[
-  ['서버 Mac에서 키 거부 확인',async ui=>{
-    await ui.goto(await ui.evaluate("location.origin")+'/setup#setup='+globalThis.uxSetupKey);
-    await ui.wait(500);
-    await ui.click('#remote-voice summary');
-    used=globalThis.uxVoice.turns;
-    await ui.evaluate("document.querySelector('#voice-provider').value='google';document.querySelector('#voice-provider').dispatchEvent(new Event('change'));document.querySelector('#voice-key').value='synthetic-invalid-key';true");
-    await ui.click('#voice-enable');
-    if(!await ui.evaluate("!document.querySelector('#voice-key').value && document.querySelector('#voice-disable').disabled && document.querySelector('#voice-setting-status').textContent.includes('권한')"))throw Error('거부 처리 오류');
-  }],
-  ['연결 확인 후 한 번만 허용',async ui=>{
-    await ui.evaluate(`document.querySelector('#voice-key').value='synthetic-live-test';document.querySelector('#voice-limit').value=${used+1};true`);
-    await ui.click('#voice-enable');
-    if(!await ui.evaluate("!document.querySelector('#voice-key').value && !document.querySelector('#voice-disable').disabled"))throw Error('활성화 실패');
-  }],
-  ...(provider==='openai'?[['OpenAI 선택 시 이전 입력을 비우고 새 키로 연결',async ui=>{
-    await ui.evaluate(`const provider=document.querySelector('#voice-provider');
-      document.querySelector('#voice-key').value='sensitive-placeholder';
-      provider.value='openai';provider.dispatchEvent(new Event('change'));true`);
-    if(await ui.evaluate("!!document.querySelector('#voice-key').value"))throw Error('키 입력 잔류');
-    await ui.evaluate("document.querySelector('#voice-key').value='sk-synthetic-only-for-openai';true");
-    await ui.click('#voice-enable');
-    if(!await ui.evaluate("document.querySelector('#voice-badge').textContent.includes('OpenAI')"))throw Error('전환 확인 실패');
-  }]]:[]),
-  ['휴대폰 화면에서 명령 도중 녹음 취소',async ui=>{
-    await ui.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
-    await ui.goto(globalThis.uxVoice.remote+'/workspace');
-    await ui.login();
-    await ui.wait(900);
-    await ui.click('#open-voice');
-    if(!await ui.evaluate(`document.querySelector('.vc-mic').textContent.includes('${label}')`))throw Error('전송 대상 표시 오류');
-    await ui.evaluate(`window.ctx=new AudioContext(); const oscillator=ctx.createOscillator();oscillator.start();
-      navigator.mediaDevices.getUserMedia=async()=>{
-        await ctx.resume();
-        const dest=ctx.createMediaStreamDestination();
-        oscillator.connect(dest);
-        return window.mockStream=dest.stream;
-      };true`);
-    await ui.click('.vc-mic');
-    await ui.click('.vc-cancel');
-    if(globalThis.uxVoice.turns!==used||!await ui.evaluate("mockStream.getAudioTracks()[0].readyState==='ended'"))throw Error('취소한 오디오가 남음');
-  }],
-  ['합성 음성 한 턴 후 누적 사용 한도 적용',async ui=>{
-    await ui.click('.vc-mic');
-    await ui.wait(500);
-    await ui.click('.vc-mic');
-    await ui.wait(400);
-    if(globalThis.uxVoice.provider!==provider||globalThis.uxVoice.turns!==used+1||!await ui.evaluate("document.querySelectorAll('#voice-control section button').length===2 && document.querySelector('.vc-mic').disabled"))throw Error('명령 또는 한도 확인 실패');
-  }],
-  ['서버 Mac에서 사용 횟수 확인 후 키 해제',async ui=>{
-    await ui.send('Emulation.clearDeviceMetricsOverride');
-    await ui.goto(globalThis.uxVoice.local+'/setup#setup='+globalThis.uxSetupKey);
-    await ui.wait(500);
-    await ui.click('#remote-voice summary');
-    if(!await ui.evaluate(`document.querySelector('#voice-setting-status').textContent.includes('${used+1} / ${used+1}')`))throw Error('사용량 누락');
-    await ui.click('#voice-disable');
-    if(!await ui.evaluate("document.querySelector('#voice-disable').disabled"))throw Error('키 해제 실패');
-  }]
- ]};
  }),
  {name:'공통 레이아웃과 패널 너비 조절',goal:'데스크톱 패널을 조절하고 모바일에서도 같은 제목과 패널 탐색을 유지한다',session:ids.claude,steps:[
   ['양쪽 패널을 열고 왼쪽 경계 드래그',async ui=>{await ui.click('#info-tab');const p=JSON.parse(await ui.evaluate("(()=>{const r=document.querySelector('.panel-resizer-left').getBoundingClientRect();return JSON.stringify({x:r.x+3,y:r.y+100});})()"));await ui.send('Input.dispatchMouseEvent',{type:'mousePressed',x:p.x,y:p.y,button:'left',clickCount:1});await ui.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:p.x+60,y:p.y,button:'left',buttons:1});await ui.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:p.x+60,y:p.y,button:'left',clickCount:1});if(!await ui.evaluate("document.getElementById('sidebar').getBoundingClientRect().width>=310"))throw Error('왼쪽 너비 변경 실패');return {changes:1};}],

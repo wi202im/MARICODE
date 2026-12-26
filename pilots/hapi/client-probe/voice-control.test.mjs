@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {resolveCommand,pcm16} from './voice-control.mjs';
+import {resolveCommand} from './voice-control.mjs';
 
 const rows=[
   {id:'A',title:'배포',project:'가',state:'승인 필요'},
@@ -31,21 +31,6 @@ test('review changes against the selected list item, not a different current cha
   assert.throws(()=>resolveCommand({action:'result',index:99},rows,rows,'B'));
   assert.throws(()=>resolveCommand({action:'result',index:23},rows,rows,'B'));
 });
-test('voice clips are little-endian PCM16 at bounded amplitude',()=>{
-  const clip=pcm16(new Float32Array([-2,0,1]));
-  assert.deepEqual([...Buffer.from(clip,'base64')],[0,128,0,0,255,127]);
-});
-
-test('empty and near-silent samples are rejected before a paid command',async()=>{
-  const {hasAudio}=await import('./voice-control.mjs');
-  const samples=new Float32Array(16000);
-  assert.equal(hasAudio(samples),false);
-  samples.fill(0.00001);
-  samples[0]=1;
-  assert.equal(hasAudio(samples),false);
-  samples.fill(0.03,4000,7000);
-  assert.equal(hasAudio(samples),true);
-});
 test('choosing from ambiguous results retains the original task only for a plain selection',async()=>{
   const {chooseTarget}=await import('./voice-control.mjs');
   const draft={action:'draft',query:'배포',text:'진행 상황 정리'};
@@ -55,13 +40,11 @@ test('choosing from ambiguous results retains the original task only for a plain
   assert.deepEqual(chooseTarget({action:'open',index:2},null),{action:'open',index:2});
 });
 
-test('recording format and disclosure match the Mac provider including older Gemini-only hosts',async()=>{
-  const {voiceMode}=await import('./voice-control.mjs');
-  assert.deepEqual(voiceMode({live:true}),{rate:16000,label:'Google Gemini Live'});
-  assert.deepEqual(voiceMode({live:true,provider:'google'}),voiceMode({live:true}));
-  assert.deepEqual(voiceMode({live:true,provider:'openai'}),{rate:24000,label:'OpenAI GPT Realtime'});
-  assert.equal(voiceMode({live:false}),null);
-  assert.throws(()=>voiceMode({live:true,provider:'unknown'}));
+test('only subscription engines support AI conversation and a dictation-only host stays inactive',async()=>{
+ const {voiceMode}=await import('./voice-control.mjs');
+ assert.equal(voiceMode({live:false}),null);
+ for(const provider of [undefined,'google','openai','api'])assert.throws(()=>voiceMode({live:true,provider}));
+ assert.equal(voiceMode({live:true,provider:'agy'}).label,'Gemini');
 });
 
 test('an older host reporting inactive voice cannot mount a command panel or start recognition',async()=>{
@@ -71,5 +54,5 @@ test('an older host reporting inactive voice cannot mount a command panel or sta
 
 test('subscription mode recognizes speech first and never uses an audio API key',async()=>{
   const {voiceMode}=await import('./voice-control.mjs');
-  assert.deepEqual(voiceMode({live:true,provider:'codex'}),{subscription:true,label:'Codex'});
+  assert.deepEqual(voiceMode({live:true,provider:'codex'}),{label:'ChatGPT'});
 });

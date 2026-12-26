@@ -50,7 +50,7 @@ export async function startDesktopWeb({directory,port=61192,beforeClose=async()=
   }
   if(backend)desktopAccess=createDesktopAccess({directory,authenticate:()=>backend.authenticate()});
   stage='web';
-  const voiceUpdates=deps.voiceUpdates??createVoiceUpdates({cache:join(directory,'voice-v1.json')});
+  const voiceUpdates=deps.voiceUpdates??createVoiceUpdates({cache:join(directory,'voice-v2.json')});
   web=createServer({voiceUpdates,cleanStart:cleanStart.reset,appReset:{reset:reset.reset,requested:()=>appResetRequested(directory),request:()=>requestAppReset(directory),cancel:()=>cancelAppReset(directory)},origins,desktopAccess,pairing:backend?createPairing({authenticate:()=>backend.authenticate()}):undefined,deviceLogins:backend?createDeviceLogins({path:join(directory,'device-logins.json'),authenticate:()=>backend.authenticate()}):undefined,...(backend?{upstream:backend.upstream,accountConfig:backend.accountConfig,runnerService:backend.runnerService}:{upstream:`http://127.0.0.1:${unconfiguredHub.address().port}`}),sessions:[],environmentPath:join(directory,'environment.json')});
   await new Promise((resolve,reject)=>{web.once('error',reject);web.listen(port,'127.0.0.1',resolve);});
   // Check the public, signed assets only. Local startup never waits for GitHub or contacts Gemini.

@@ -1,4 +1,4 @@
-// Voice panel, host API 1. Only the host handles credentials and model requests.
+// Voice panel, host API 2. Only the host handles credentials and model requests.
 // Narrow an ambiguous target within this dialog. A different command replaces the pending intent.
 export function chooseTarget(cmd,pending){
   if(!pending||cmd?.action!=='open'||!cmd.index)return cmd;
@@ -8,7 +8,7 @@ export function chooseTarget(cmd,pending){
 
 export function resolveCommand(cmd,rows,displayed,current){
   if(!['list','open','result','changes','files','draft'].includes(cmd?.action)){
-    throw Error('목록, 대화 열기, 마지막 결과 또는 지시 초안을 요청해 주세요.');
+    throw Error('대상과 원하는 작업을 다시 알려 주세요. 전송·승인은 대화 화면에서 직접 합니다.');
   }
   let matches=rows;
   if(cmd.index!==undefined){
@@ -33,75 +33,21 @@ export function resolveCommand(cmd,rows,displayed,current){
   return target;
 }
 
-export function pcm16(samples){
-  const bytes=new Uint8Array(samples.length*2);
-  const view=new DataView(bytes.buffer);
-  samples.forEach((sample,i)=>view.setInt16(i*2,Math.min(32767,Math.max(-32768,Math.round(sample*32768))),true));
-  let binary='';
-  for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
-  return btoa(binary);
-}
-
-// Ignore silence and isolated clicks before sending a clip.
-export function hasAudio(samples){
-  let audible=0;
-  for(const sample of samples)if(Math.abs(sample)>0.001&&++audible>=160)return true;
-  return false;
-}
-
-class RecordingError extends Error {}
-
 export function voiceMode(info){
   if(!info.live)return null;
-  if(info.provider==='codex')return {subscription:true,label:'Codex'};
-  if(info.provider==='openai')return {rate:24000,label:'OpenAI GPT Realtime'};
-  if(info.provider===undefined||info.provider==='google')return {rate:16000,label:'Google Gemini Live'};
-  throw Error('지원하지 않는 음성 서비스입니다. Mac 앱을 업데이트하세요.');
+  if(info.provider==='codex')return {label:'ChatGPT'};
+  if(info.provider==='agy')return {label:'Gemini'};
+  throw Error('이 대화 엔진을 지원하지 않습니다. Mac 앱을 업데이트하세요.');
 }
 
-async function recordTurn(signal,ready,rate){
-  const stream=await navigator.mediaDevices.getUserMedia({audio:true});
-  const release=()=>stream.getTracks().forEach(track=>track.stop());
-  try{
-    signal.throwIfAborted();
-    const recorder=new MediaRecorder(stream);
-    const parts=[];
-    let confirmed=false;
-    await new Promise((resolve,reject)=>{
-      const stop=()=>{
-        if(recorder.state==='recording'){
-          confirmed=true;
-          recorder.stop();
-        }
-      };
-      recorder.ondataavailable=e=>parts.push(e.data);
-      recorder.onstop=resolve;
-      recorder.onerror=reject;
-      signal.addEventListener('abort',()=>{release();reject(signal.reason);},{once:true});
-      recorder.start();
-      ready(stop);
-    });
-    release();
-    signal.throwIfAborted();
-    if(!confirmed)throw new RecordingError('녹음이 중단되어 전송하지 않았습니다.');
-    const decoder=new OfflineAudioContext(1,1,rate);
-    const decoded=await decoder.decodeAudioData(await new Blob(parts).arrayBuffer());
-    if(decoded.duration<0.25||decoded.duration>31)throw new RecordingError('한 번에 0.25초 이상, 30초 이내로 말씀해 주세요.');
-    const samples=decoded.getChannelData(0);
-    if(!hasAudio(samples))throw new RecordingError('소리가 작아 전송하지 않았습니다. 마이크를 확인해 주세요.');
-    return pcm16(samples);
-  }finally{release();}
-}
-
-// A new dialog may load a newer signed module. Only plain view data survives between turns.
 export function showVoice(host,info,memory){
   const live=voiceMode(info);
-  if(!live)throw Error('음성 조작이 꺼져 있습니다. 입력창의 마이크로 받아쓰기를 사용하세요.');
+  if(!live)throw Error('AI 대화 모드가 꺼져 있습니다. 입력창의 마이크로 받아쓰기를 사용하세요.');
   const panel=document.createElement('dialog');
   panel.id='voice-control';
   panel.setAttribute('aria-labelledby','voice-heading');
   panel.innerHTML=`
-    <header><h2 id="voice-heading">음성 조작</h2><button type="button" aria-label="닫기" class="vc-close">×</button></header>
+    <header><div><h2 id="voice-heading">AI 대화 모드</h2><small class="vc-engine"></small></div><button type="button" aria-label="닫기" class="vc-close">×</button></header>
     <div class="vc-content">
       <div class="vc-scope"></div>
       <section aria-label="작업 목록"></section>
@@ -120,17 +66,15 @@ export function showVoice(host,info,memory){
   const get=selector=>panel.querySelector(selector);
   const status=get('.vc-status'),scope=get('.vc-scope'),mic=get('.vc-mic'),answer=get('.vc-answer');
   const form=get('form'),input=get('input'),list=get('section');
-  const available=live.subscription?!!host.recognition:!!(navigator.mediaDevices?.getUserMedia&&window.MediaRecorder&&window.OfflineAudioContext);
-  const label=live.label+'로 말하기';
-  form.hidden=!host.interpretText;
-  const disclosure=live.subscription
-    ?(host.recognition==='native'?'Mac에서 음성을 글자로 바꿉니다. ':host.recognition==='browser'?'브라우저가 음성을 외부 인식 서비스에 보낼 수 있습니다. ':'')+
-      '명령 문장을 Codex로 보내며 ChatGPT 구독 사용량이 차감됩니다.'
-    :'음성 또는 입력한 명령을 '+live.label+'에 전송합니다. API 요금이 발생할 수 있습니다.';
-  get('small').textContent=(!available?'마이크를 사용할 수 없어 글자로 명령하세요. ':'')+
-    disclosure+' · v'+info.version+(info.failed?' · 업데이트 확인 실패':'');
+  const available=!!host.recognition;
+  const label='말하기';
+  get('.vc-engine').textContent=live.label+' 구독 · '+info.idleMinutes+'분 미사용 시 종료';
+  const disclosure=host.recognition==='native'?'Mac에서 음성을 글자로 바꿉니다. ':
+    available?'브라우저가 음성을 외부 인식 서비스로 보낼 수 있습니다. ':'마이크를 사용할 수 없어 글자로 입력하세요. ';
+  get('footer small').textContent=disclosure+'명령 문장을 '+live.label+'에 보내며 구독 사용량이 차감됩니다.'+
+    (info.failed?' 화면 업데이트 확인 실패':'');
   const discard=get('.vc-cancel');
-  let turn=null,finishRecording,timer,tick,pending,recording=false;
+  let closed=false,turn=null,finishRecording,timer,tick,pending,recording=false;
   function clearTimers(){
     clearTimeout(timer);
     clearInterval(tick);
@@ -138,8 +82,9 @@ export function showVoice(host,info,memory){
   function controls(){
     const listening=!!finishRecording;
     for(const button of panel.querySelectorAll('section button,.vc-filters button,form button,input'))button.disabled=!!turn;
-    discard.hidden=!recording;
+    discard.hidden=!recording||!finishRecording;
     const capped=info.remaining===0;
+    if(capped&&!available)status.textContent='이번 실행의 명령 한도에 도달했습니다.';
     get('form button').disabled=capped||!!turn;
     mic.disabled=capped||!!turn&&!listening;
     mic.hidden=!available;
@@ -179,6 +124,8 @@ export function showVoice(host,info,memory){
   }
   discard.onclick=()=>discardRecording(finishRecording?'녹음을 취소했습니다.':'명령을 취소했습니다.');
   function close(){
+    if(closed)return;
+    closed=true;
     cancel();
     window.removeEventListener('pagehide',close);
     document.removeEventListener('visibilitychange',background);
@@ -219,7 +166,7 @@ export function showVoice(host,info,memory){
         answer.hidden=false;
         scope.textContent=result.title+' · 최근 답변';
         list.replaceChildren();
-        status.textContent='현재 대화에 이어서 지시할 수 있습니다.';
+        status.textContent='이 대화에 이어서 지시할 수 있습니다. 작업 요청은 전송 전에 초안으로 보여 드립니다.';
         get('.vc-content').scrollTop=0;
       }else close();
     }catch(error){
@@ -251,29 +198,17 @@ export function showVoice(host,info,memory){
         tickLabel();
         tick=setInterval(tickLabel,500);
       }
-      if(live.subscription){
-        const result=await host.recognize(signal,ready,text=>{
-          if(!signal.aborted&&finishRecording)status.textContent=text.slice(-90)||'듣고 있습니다…';
-        });
-        signal.throwIfAborted();
-        if(host.context()!==context)throw Error('작업 화면이 바뀌어 명령을 취소했습니다.');
-        if(!result.confirmed){
-          if(!input.value)input.value=result.text;
-          throw Error('인식이 먼저 끝나 전송하지 않았습니다. 내용을 확인하고 ‘AI로 실행’을 누르세요.');
-        }
-        return host.interpretText(result.text,signal);
-      }
-      let audio;
-      try{audio=await recordTurn(signal,ready,live.rate);}
-      catch(error){
-        if(error instanceof RecordingError)throw error;
-        if(error.name==='NotAllowedError')throw Error('이 사이트의 마이크 사용을 허용한 뒤 다시 눌러 주세요.');
-        if(error.name==='NotFoundError')throw Error('마이크를 찾지 못했습니다. 기기 연결을 확인해 주세요.');
-        throw Error('녹음을 마치지 못했습니다. 마이크 사용 상태를 확인해 주세요.');
-      }
+      const result=await host.recognize(signal,ready,text=>{
+        if(!signal.aborted&&finishRecording)status.textContent=text.slice(-90)||'듣고 있습니다…';
+      });
       signal.throwIfAborted();
-      if(host.context()!==context)throw Error('작업 화면이 바뀌어 녹음을 취소했습니다.');
-      return host.interpret(audio,signal);
+      if(host.context()!==context)throw Error('작업 화면이 바뀌어 명령을 취소했습니다.');
+      if(!result.confirmed){
+        if(input.value)throw Error('입력한 글을 유지했습니다. 인식이 먼저 끝나 명령은 보내지 않았습니다.');
+        input.value=result.text;
+        throw Error('인식이 먼저 끝났습니다. 내용을 확인하고 ‘AI로 실행’을 누르세요.');
+      }
+      return host.interpretText(result.text,signal);
     });
   };
   const filters=['all','working','approval'];

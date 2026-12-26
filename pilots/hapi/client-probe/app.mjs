@@ -82,14 +82,14 @@ const requestFailure=status=>({401:'로그인이 필요합니다',403:'이 화�
 // The server may legitimately work longer on these; giving up earlier would report a running request as unknown.
 const slowRequest=/^\/api\/(tasks|claude-import|codex-import|account-profiles|branch-pull)\b|\/(archive|resume|settings|handoff(\/check)?)$/;
 const requestTimeout=(path,method)=>path.endsWith('/upload')?65000:path.includes('/command-cards')||path.startsWith('/api/branch-remote')?120000:method==='POST'&&slowRequest.test(path)?140000:15000;
-async function api(path,{method='GET',body,signal}={}){
+async function api(path,{method='GET',body,signal,keepalive=false}={}){
   const usedToken=token;
-  let r;try{r=await fetch(path,{method,headers:{'X-Merry-Protocol':'1',...(token?{Authorization:`Bearer ${token}`} : {}),...(deviceServerId?{'X-Merry-Server-Id':deviceServerId}:{}),...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,signal:signal??AbortSignal.timeout(requestTimeout(path,method))});}
+  let r;try{r=await fetch(path,{method,keepalive,headers:{'X-Merry-Protocol':'1',...(token?{Authorization:`Bearer ${token}`} : {}),...(deviceServerId?{'X-Merry-Server-Id':deviceServerId}:{}),...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,signal:signal??AbortSignal.timeout(requestTimeout(path,method))});}
   // No status: connection recovery still treats it as unavailable, and it is never marked as rejected.
   catch(error){throw Error(error?.name==='TimeoutError'?'서버 응답이 늦어 결과를 확인하지 못했습니다.':'서버에 연결하지 못했습니다. 네트워크와 서버 상태를 확인해 주세요.',{cause:error});}
   if(r.status===426)throw Object.assign(Error('서버와 화면 버전이 맞지 않습니다. 입력 내용을 보관한 뒤 새로고침해 주세요. 이 요청은 실행되지 않았습니다.'),{status:426,rejected:true});
   if(r.status===401&&path!=='/api/pair'){if(usedToken&&usedToken===token)clearLogin('로그인이 만료됐습니다. 다시 연결해 주세요.','expired');throw Object.assign(Error('로그인 정보를 확인하고 다시 연결해 주세요.'),{status:401,rejected:path.endsWith('/upload')});}
-  if(!r.ok){const error=Object.assign(Error(`${requestFailure(r.status)} (오류 ${r.status}). 상태를 다시 확인해 주세요.`),{status:r.status});if(path==='/api/voice/turn'){
+  if(!r.ok){const error=Object.assign(Error(`${requestFailure(r.status)} (오류 ${r.status}). 상태를 다시 확인해 주세요.`),{status:r.status});if(path.startsWith('/api/voice/')){
     try{const detail=await r.json();error.reason=detail.reason;error.remaining=detail.remaining;}catch{}
     throw error;
   }
@@ -107,32 +107,33 @@ if(workspaceLayout){
   const button=document.createElement('button');
   button.id='open-voice';
   button.type='button';
-  button.textContent='음성 조작';
+  button.textContent='AI 대화 모드';
   button.setAttribute('aria-haspopup','dialog');
-  let activation,closeVoice,voiceView={};
+  let activation,closeVoice;
   setVoiceActivation=next=>{
     if(activation===next)return;
     activation=next;
     closeVoice?.();
-    closeVoice=null;
-    voiceView={};
     if(activation)document.querySelector('.topbar-actions').prepend(button);
     else button.remove();
   };
-  function inactive(id){
+  function ended(id,reason){
     if(!token||activation!==id)return;
-    setVoiceActivation(undefined);
-    notice('음성 조작 설정을 확인할 수 없습니다. 입력창의 마이크로 받아쓰기를 사용할 수 있습니다.');
+    const reset=['inactive','access','quota'].includes(reason);
+    if(reset)setVoiceActivation(undefined);
+    else closeVoice?.();
+    if(reason==='quota')notice('구독 사용 한도에 도달했습니다. 입력창의 받아쓰기는 계속 사용할 수 있습니다.');
+    else if(reset)notice('이 Mac에서 AI 대화 모드의 구독 연결을 확인하세요. 입력창의 받아쓰기는 계속 사용할 수 있습니다.');
+    else if(reason==='expired')notice('AI 대화가 종료됐습니다. 다시 열면 새 대화를 시작합니다.');
+    else notice('AI 대화 연결이 끊겼습니다. 자동으로 재전송하지 않습니다. 다시 열어 주세요.');
   }
-  async function watchActivation(id,signal){
+  async function watchPanel(details,signal){
     try{
-      while(!signal.aborted&&activation===id){
-        const result=await api('/api/voice/watch',{method:'POST',body:{activation:id},
-          signal:AbortSignal.any([signal,AbortSignal.timeout(30000)])});
-        if(!result.active)break;
+      while(!signal.aborted){
+        const r=await api('/api/voice/watch',{method:'POST',body:details,signal:AbortSignal.any([signal,AbortSignal.timeout(30000)])});
+        if(!r.active){if(!signal.aborted)ended(details.activation,r.reason);return;}
       }
-    }catch{/* A lost watch must not leave an unverified panel running. */}
-    if(!signal.aborted)inactive(id);
+    }catch(error){if(!signal.aborted)ended(details.activation,error.reason);}
   }
 
   function voiceRows(){
@@ -194,7 +195,7 @@ if(workspaceLayout){
       $('voice-style')?.remove();
       style.id='voice-style';
       return module;
-    }catch{style.remove();throw Error('음성 모듈을 열 수 없습니다. 화면을 새로고침해 주세요.');}
+    }catch{style.remove();throw Error('AI 대화 모드를 열 수 없습니다. 화면을 새로고침해 주세요.');}
   }
 
   button.onclick=async()=>{
@@ -204,53 +205,54 @@ if(workspaceLayout){
     const mine=epoch;
     button.disabled=true;
     button.textContent='준비 중…';
+    let release;
     try{
-      const [info]=await Promise.all([api('/api/voice/module',{method:'POST',body:{}}),refreshCatalog()]);
-      if(!info.live||info.activation!==id)return inactive(id);
-      const {showVoice}=await loadVoice(info.version);
+      await refreshCatalog();
       if(mine!==epoch||!token||document.hidden||id!==activation)return;
+      const info=await api('/api/voice/module',{method:'POST',body:{activation:id}});
+      const details={panel:info.panel,version:info.version,activation:id,provider:info.provider};
       const watcher=new AbortController();
-      async function interpret(payload,signal){
-        const body={requestId:crypto.randomUUID(),version:info.version,activation:info.activation,provider:info.provider,...payload};
+      release=()=>{
+        if(watcher.signal.aborted)return;
+        watcher.abort();
+        void api('/api/voice/close',{method:'POST',body:details,keepalive:true}).catch(()=>{});
+      };
+      if(!info.live||info.activation!==id||!info.panel)throw Error('AI 대화 설정이 바뀌었습니다. 다시 열어 주세요.');
+      const {showVoice}=await loadVoice(info.version);
+      if(mine!==epoch||!token||document.hidden||id!==activation){release();return;}
+      async function interpretText(text,signal){
+        const body={...details,requestId:crypto.randomUUID(),text};
         try{
-          const {remaining,...command}=await api('/api/voice/turn',{method:'POST',body,signal:AbortSignal.any([signal,AbortSignal.timeout(info.provider==='codex'?45000:25000)])});
+          const answer=await api('/api/voice/turn',{method:'POST',body,signal:AbortSignal.any([signal,watcher.signal,AbortSignal.timeout(60000)])});
+          const {remaining,...command}=answer;
           info.remaining=remaining;
           return command;
         }catch(error){
-          if(error.reason==='inactive'||error.reason==='access'||error.reason==='quota'){
-            inactive(id);
-            throw error;
-          }
-          if(error.status===409)throw Error('사용 설정 또는 버전이 바뀌었거나 명령 처리 중입니다. 잠시 후 음성 조작을 다시 열어 주세요.');
+          if(watcher.signal.aborted||signal.aborted)throw error;
           if(error.status===429){
             info.remaining=0;
             throw Error('이 Mac의 이번 실행 한도에 도달했습니다.');
           }
-          if(error.status===502){
+          if(error.reason==='unclear'){
             info.remaining=error.remaining;
-            const name=info.provider==='codex'?'Codex':info.provider==='openai'?'OpenAI':'Google';
-            const errors={
-              unclear:'명령을 이해하지 못했습니다. 대화 이름이나 번호와 원하는 작업을 말씀해 주세요.',
-              timeout:name+' 응답 시간이 초과됐습니다. 자동으로 다시 보내지 않습니다.'
-            };
-            throw Error(errors[error.reason]??'서버 Mac과 '+name+'의 연결을 확인해 주세요. 자동으로 다시 보내지 않습니다.');
+            throw Error('대화 이름이나 번호와 원하는 작업을 다시 말씀해 주세요.');
           }
+          ended(id,error.reason);
           throw error;
         }
       }
       closeVoice=showVoice({
         context:()=>epoch,current:()=>sessionId,rows:voiceRows,open:openVoiceTarget,
-        closed:()=>{watcher.abort();closeVoice=null;},
-        recognition:voiceInput.recognition,recognize:voiceInput.command,
-        interpret:(audio,signal)=>interpret({audio},signal),
-        interpretText:(text,signal)=>interpret({text},signal)
-      },info,voiceView);
-      void watchActivation(id,watcher.signal);
+        closed:()=>{release();closeVoice=null;},
+        recognition:voiceInput.recognition,recognize:voiceInput.command,interpretText
+      },info,{});
+      void watchPanel(details,watcher.signal);
     }catch(error){
-      if(error.status===409||error.status===403)inactive(id);
-      else if(mine===epoch&&activation===id)notice(error.message);
+      release?.();
+      if(error.status===409||error.status===403)ended(id,'inactive');
+      else if(mine===epoch&&activation===id)notice(error.status===429?'열린 AI 대화가 많습니다. 다른 창을 닫고 다시 열어 주세요.':error.message);
     }
-    finally{button.disabled=false;button.textContent='음성 조작';}
+    finally{button.disabled=false;button.textContent='AI 대화 모드';}
   };
 }
 

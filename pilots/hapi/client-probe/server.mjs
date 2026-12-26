@@ -58,10 +58,10 @@ export function allowedRoute(method,url,sessionId) {
   if(p!==base+'/messages/queued-state'&&/^\/messages\/[A-Za-z0-9_-]{1,80}(\/steer)?$/.test(p.slice(base.length))&&p.startsWith(base+'/messages/')&&!url.search)return p.endsWith('/steer')?method==='POST':method==='DELETE';
   return method==='POST'&&['/messages','/messages/queued-state','/resume','/archive','/upload','/fork','/abort'].some(x=>p===base+x);
 }
-export function createServer({cleanStart=false,appReset=null,pairing,deviceLogins,desktopAccess,upstream,sessionId,sessions=[{id:sessionId,label:"Codex 시험"}],origins=[],voiceUpdates,voiceInterpret,voiceCheck,handoffTarget,taskTarget,accountConfig,accountCandidates={},environmentPath,runnerConfig,runnerService=runnerConfig?createRunnerSetup(runnerConfig):null,registrationService=accountConfig?createAccountRegistration(accountConfig,accountCandidates):null,accountsService=accountConfig?createAccounts(accountConfig):null,usageService=accountConfig?createUsageLimits(accountConfig):null,setupKey=randomBytes(32).toString('hex')}) {
+export function createServer({cleanStart=false,appReset=null,pairing,deviceLogins,desktopAccess,upstream,sessionId,sessions=[{id:sessionId,label:"Codex 시험"}],origins=[],voiceUpdates,voiceFactory,voiceIdleMs,handoffTarget,taskTarget,accountConfig,accountCandidates={},environmentPath,runnerConfig,runnerService=runnerConfig?createRunnerSetup(runnerConfig):null,registrationService=accountConfig?createAccountRegistration(accountConfig,accountCandidates):null,accountsService=accountConfig?createAccounts(accountConfig):null,usageService=accountConfig?createUsageLimits(accountConfig):null,setupKey=randomBytes(32).toString('hex')}) {
   if(runnerConfig&&(runnerConfig.accountConfig!==accountConfig||new URL(runnerConfig.hubUrl).origin!==new URL(upstream).origin))throw Error('Runner must use the displayed account configuration and Hub');
   if(runnerConfig&&(handoffTarget||taskTarget))throw Error('Runner workspace cannot use a different fixed task target');
-  const voice=createVoiceService(voiceUpdates??createVoiceUpdates({cache:environmentPath&&join(dirname(environmentPath),'voice-v1.json')}),voiceInterpret,voiceCheck,accountConfig);
+  const voice=createVoiceService(voiceUpdates??createVoiceUpdates({cache:environmentPath&&join(dirname(environmentPath),'voice-v2.json')}),accountConfig,voiceFactory,voiceIdleMs);
   // Only the bundled panel runs next to the native Mac bridge.
   const desktopVoice=createVoiceUpdates();
   const environment=environmentPath?createEnvironment(environmentPath):null;
@@ -232,7 +232,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
       // A device revoked at this server loses its current token here too, before HAPI's own 4-hour expiry.
       if(deviceLogins&&req.headers.authorization?.startsWith('Bearer ')&&await deviceLogins.revoked(req.headers.authorization.slice(7))){res.writeHead(401).end();return;}
       const localImport=isLocal&&host===`127.0.0.1:${server.address().port}`&&['127.0.0.1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)&&!req.headers.forwarded&&!Object.keys(req.headers).some(k=>k.startsWith('x-forwarded-')||k.startsWith('tailscale-'));
-      if(['/api/voice/module','/api/voice/watch','/api/voice/turn','/voice-control.mjs','/voice-control.css'].includes(u.pathname)){
+      if(['/api/voice/module','/api/voice/close','/api/voice/watch','/api/voice/turn','/voice-control.mjs','/voice-control.css'].includes(u.pathname)){
         const sameOrigin=localImport?req.headers.origin==='http://'+host:origins.includes(req.headers.origin);
         if(!environment||req.method==='POST'&&!sameOrigin){
           res.writeHead(403).end();return;

@@ -2,9 +2,9 @@
 
 ## 원격 음성 모듈 배포
 
-다른 기기 접속을 허용한 서버 Mac은 앱 시작 시 백그라운드에서, 이후 음성 조작을 열 때 최대 5분에 한 번 공식 저장소 main의 `pilots/hapi/client-probe/voice-channel.txt`를 조회한다. API 1에 맞는 새 모듈은 번들의 공개키로 버전·지시문·JS·CSS의 Ed25519 서명을 확인한 뒤 앱 데이터에 원자적으로 저장한다. 실행 중인 패널은 닫았다가 다시 열면 반영된다.
+다른 기기 접속을 허용한 서버 Mac은 앱 시작 시 백그라운드에서, 이후 원격 AI 대화 모드를 열 때 최대 5분에 한 번 공식 저장소 main의 `pilots/hapi/client-probe/voice-channel.txt`를 조회한다. 모듈 버전 6부터 구독 전용 호스트 API 2와 별도 캐시를 사용한다. API 1에서 사용하는 모듈과 호환되지 않는다. 호환되는 새 모듈은 번들의 공개키로 버전·지시문·JS·CSS의 Ed25519 서명을 확인한 뒤 앱 데이터에 원자적으로 저장한다. 실행 중인 패널은 닫았다가 다시 열면 반영된다.
 
-후속 배포는 `voice-control.mjs`, `voice-control.css`, 필요하면 `voice-channel.txt`의 prompt를 수정하고 저장소 루트에서 `node tools/sign-voice.mjs <더 큰 정수 버전> [개인키 파일]`을 실행한다. 개인키 기본 위치는 Git에서 제외한 `.runtime/voice-signing.pem`이다. 키를 별도로 안전하게 보관한다. 테스트 후 세 파일을 함께 커밋한다. 공개키·호스트 API·Gemini 전송 방식 변경에는 새 Mac 빌드가 필요하다.
+후속 배포는 `voice-control.mjs`, `voice-control.css`, 필요하면 `voice-channel.txt`의 prompt를 수정하고 저장소 루트에서 `node tools/sign-voice.mjs <더 큰 정수 버전> [개인키 파일]`을 실행한다. 개인키 기본 위치는 Git에서 제외한 `.runtime/voice-signing.pem`이다. 키를 별도로 안전하게 보관한다. 테스트 후 세 파일을 함께 커밋한다. 공개키·호스트 API·구독 엔진·Mac 음성 인식 변경에는 새 Mac 빌드가 필요하다.
 
 ## 데이터 보존
 

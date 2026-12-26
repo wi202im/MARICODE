@@ -1,166 +1,153 @@
-import {randomUUID} from 'node:crypto';
-import {checkLive,interpretAudio} from './voice-live.mjs';
-import {createVoiceCodex} from './voice-codex.mjs';
-import {checkRealtime,interpretRealtime} from './voice-openai.mjs';
-
-const audioEngines={
-  google:{check:checkLive,interpret:interpretAudio,rate:16000,format:/^(?!sk-)[A-Za-z0-9_.-]{16,256}$/},
-  openai:{check:checkRealtime,interpret:interpretRealtime,rate:24000,format:/^sk-[A-Za-z0-9_.-]{16,500}$/}
-};
+import {createHash,randomUUID} from 'node:crypto';
+import {createVoiceEngine} from './voice-engine.mjs';
+import {validCommand} from './voice-command.mjs';
 
 async function jsonBody(req,limit){
-  req.setEncoding('utf8');
-  let body='';
-  for await(const chunk of req){
-    body+=chunk;
-    if(body.length>limit)return null;
-  }
-  try{return JSON.parse(body);}catch{return null;}
+ req.setEncoding('utf8');
+ let data='';
+ for await(const part of req){data+=part;if(data.length>limit)return null;}
+ try{
+  const obj=JSON.parse(data);
+  return obj&&typeof obj==='object'&&!Array.isArray(obj)?obj:null;
+ }catch{return null;}
 }
 
-function validTurn(input,rate){
-  if(!input||typeof input.requestId!=='string'||!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(input.requestId))return false;
-  if(Object.keys(input).some(k=>!['requestId','version','activation','provider','audio','text'].includes(k)))return false;
-  if(input.text!==undefined)return input.audio===undefined&&typeof input.text==='string'&&input.text.length<=4000&&!!input.text.trim();
-  if(!rate)return false;
-  const audio=input.audio;
-  if(typeof audio!=='string'||audio.length%4!==0)return false;
-  const size=Buffer.byteLength(audio,'base64');
-  return size>=rate/2&&size<=31*2*rate&&size%2===0&&/^[A-Za-z0-9+/]+={0,2}$/.test(audio);
-}
+const only=(obj,keys)=>Object.keys(obj).every(k=>keys.includes(k));
+const panelFields=['panel','provider','activation','version'];
+const reason=e=>['access','quota','timeout','unclear'].includes(e?.reason)?e.reason:'network';
+const owner=req=>createHash('sha256').update(JSON.stringify([req.headers.origin,req.headers.authorization])).digest('hex');
+const bounded=(n,max)=>Number.isInteger(n)&&n>=1&&n<=max;
+const validTurn=b=>only(b,[...panelFields,'requestId','text'])&&typeof b.requestId==='string'&&
+ /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(b.requestId)&&typeof b.text==='string'&&!!b.text.trim()&&b.text.length<=4000;
 
-function failureReason(error){
-  return ['quota','access','timeout','unclear'].includes(error?.reason)?error.reason:'network';
-}
-
-export function createVoiceService(updates,interpret,check,accountConfig){
-  const engines={...audioEngines,codex:createVoiceCodex(accountConfig)};
-  const keys=new Map();
-  let provider=null,limit=50,pending=null,checking=null,revision=randomUUID();
-  // Per server process, shared by all devices. Switching keys cannot replenish the budget.
-  const used=new Set();
-  const status=()=>({live:!!provider,provider,configured:[...keys.keys()],limit,used:used.size});
-
-  const watchers=new Set();
-  function deactivate(){
-    revision=randomUUID();
-    provider=null;
-    pending?.abort();
-    for(const finish of watchers)finish();
+export function createVoiceService(updates,accountConfig,factory=provider=>createVoiceEngine(accountConfig,provider),idleMs){
+ const panels=new Map(),used=new Set();
+ let provider=null,engine,checking,activation,limit=50,idleMinutes=5;
+ const status=()=>({live:!!provider,provider,limit,idleMinutes,used:used.size});
+ function drop(p,why='expired'){
+  if(!panels.delete(p.id))return;
+  clearTimeout(p.orphan);clearTimeout(p.idle);
+  p.controller.abort();
+  for(const finish of p.watchers)finish(why);
+ }
+ function disable(why='inactive'){
+  checking?.abort();
+  activation=engine=undefined;provider=null;
+  for(const p of panels.values())drop(p,why);
+ }
+ function resetIdle(p){
+  clearTimeout(p.idle);
+  p.idle=setTimeout(()=>drop(p),idleMs??idleMinutes*60000);
+  p.idle.unref();
+ }
+ // Losing the tab without a close request must release the CLI too. Polls never extend user activity.
+ function lease(p){
+  clearTimeout(p.orphan);
+  p.orphan=setTimeout(()=>drop(p),45000);
+  p.orphan.unref();
+ }
+ function watch(p,res){
+  lease(p);
+  const finish=why=>{
+   clearTimeout(timer);p.watchers.delete(finish);
+   if(!res.destroyed)res.end(JSON.stringify({active:!why,reason:why}));
+  };
+  const timer=setTimeout(finish,20000);
+  p.watchers.add(finish);
+  res.once('close',()=>{clearTimeout(timer);p.watchers.delete(finish);});
+ }
+ async function setup(req,res,allowed){
+  const before=activation,b=await jsonBody(req,512);
+  res.setHeader('Content-Type','application/json');
+  const reply=(code,reason)=>res.writeHead(code).end(JSON.stringify({...status(),reason}));
+  if(!b)return reply(400,'format');
+  if(only(b,['enabled'])&&b.enabled===false){disable();return reply(200);}
+  if(!only(b,['provider','limit','idleMinutes'])||!['codex','agy'].includes(b.provider))return reply(400,'format');
+  const cap=b.limit===undefined?limit:b.limit,minutes=b.idleMinutes===undefined?idleMinutes:b.idleMinutes;
+  if(!bounded(cap,1000)||!bounded(minutes,30))return reply(400,'limit');
+  if(!await allowed()||checking||activation!==before||res.destroyed)return reply(409,'changed');
+  disable();
+  const control=checking=new AbortController();
+  res.once('close',()=>control.abort());
+  try{
+   const next=factory(b.provider);
+   await next.check(control.signal);
+   if(!await allowed()||control.signal.aborted||res.destroyed)return reply(409,'changed');
+   activation=randomUUID();engine=next;provider=b.provider;limit=cap;idleMinutes=minutes;
+   reply(200);
+  }catch(error){
+   if(!res.destroyed)control.signal.aborted?reply(409,'changed'):reply(502,reason(error));
+  }finally{checking=null;}
+ }
+ function failed(p,why){
+  if(!panels.has(p.id))return;
+  if(why==='access'||why==='quota')disable(why);
+  else drop(p,why);
+ }
+ async function serve(req,res,url,authorize,assets=updates){
+  const path=url.pathname;
+  if(path==='/voice-control.mjs'||path==='/voice-control.css'){
+   const pkg=await assets.current();
+   if(!provider||req.method!=='GET'||url.search!=='?v='+pkg.version){res.writeHead(409).end();return;}
+   const js=path.endsWith('.mjs');
+   res.writeHead(200,{'Content-Type':js?'text/javascript; charset=utf-8':'text/css; charset=utf-8'}).end(js?pkg.js:pkg.css);
+   return;
   }
-  function disable(){
-    checking?.abort();
-    keys.clear();
-    deactivate();
+  if(req.method!=='POST'||url.search){res.writeHead(405).end();return;}
+  const before=activation;
+  const b=await jsonBody(req,path==='/api/voice/turn'?26000:512);
+  if(!b){res.writeHead(400).end();return;}
+  if(!await authorize()||res.destroyed)return;
+  res.setHeader('Content-Type','application/json');
+  const fail=(code,reason)=>path==='/api/voice/watch'&&code===409
+   ?res.end(JSON.stringify({active:false,reason}))
+   :res.writeHead(code).end(JSON.stringify({reason,remaining:Math.max(0,limit-used.size)}));
+  // A watcher can announce shutdown before the browser's close request reaches us.
+  if(path==='/api/voice/close'&&!panels.has(b.panel)&&only(b,panelFields)&&panelFields.every(k=>Object.hasOwn(b,k))){
+   res.end('{}');return;
   }
-
-  // Only an open panel waits for revocation. No provider traffic, audio or workspace data.
-  function watch(res,activation){
-    const finish=()=>{
-      clearTimeout(timer);
-      watchers.delete(finish);
-      res.removeListener('close',finish);
-      if(!res.destroyed)res.end(JSON.stringify({active:!!provider&&activation===revision}));
-    };
-    const timer=setTimeout(finish,20000);
-    if(!provider||activation!==revision)return finish();
-    watchers.add(finish);
-    res.once('close',finish);
+  if(!provider||before!==activation||b.activation!==activation)return fail(409,'inactive');
+  if(path==='/api/voice/module'){
+   if(!only(b,['activation']))return fail(400,'format');
+   const {version,prompt}=await assets.check();
+   if(!provider||before!==activation||res.destroyed)return fail(409,'inactive');
+   if(panels.size>=8)return fail(429,'busy');
+   const p={id:randomUUID(),owner:owner(req),version,controller:new AbortController(),watchers:new Set()};
+   panels.set(p.id,p);resetIdle(p);lease(p);
+   const selected=engine;
+   p.ready=Promise.resolve().then(()=>selected.open({signal:p.controller.signal,prompt}))
+    .catch(error=>{p.error=reason(error);failed(p,p.error);});
+   res.end(JSON.stringify({panel:p.id,version,live:true,provider,idleMinutes,failed:assets.failed,activation,remaining:Math.max(0,limit-used.size)}));
+   return;
   }
-
-  async function setup(req,res,allowed){
-    const prior=revision;
-    const body=await jsonBody(req,768);
-    res.setHeader('Content-Type','application/json');
-    const reply=(code,reason)=>res.writeHead(code).end(JSON.stringify({...status(),reason}));
-    if(!body||Object.keys(body).some(name=>!['provider','key','limit'].includes(name)))return reply(400,'format');
-    if(body.key===''&&Object.keys(body).length===1){
-      disable();
-      return reply(200);
-    }
-    const next=body.provider;
-    if(typeof next!=='string'||!Object.hasOwn(engines,next))return reply(400,'format');
-    const key=body.key===undefined?keys.get(next):body.key;
-    const nextLimit=body.limit===undefined?limit:body.limit;
-    if(!Number.isInteger(nextLimit)||nextLimit<1||nextLimit>1000)return reply(400,'limit');
-    if(!await allowed()||checking||prior!==revision||res.destroyed)return reply(409,'changed');
-    // No active provider while checking a replacement. Never fall back to the old key on failure.
-    deactivate();
-    if(next==='codex'?key!==undefined:typeof key!=='string'||!engines[next].format.test(key))return reply(400,'format');
-    const activating=revision;
-    const controller=checking=new AbortController();
-    res.once('close',()=>controller.abort());
-    try{
-      await (check??engines[next].check)({provider:next,key,signal:controller.signal});
-      if(!await allowed()||controller.signal.aborted||activating!==revision)return reply(409,'changed');
-      // A recording from a previously opened panel must never be charged to a new key.
-      revision=randomUUID();
-      if(next!=='codex')keys.set(next,key);
-      provider=next;
-      limit=nextLimit;
-      reply(200);
-    }catch(error){
-      if(!res.destroyed){
-        if(controller.signal.aborted)reply(409,'changed');
-        else{
-          if(keys.get(next)===key&&failureReason(error)==='access')keys.delete(next);
-          reply(502,failureReason(error));
-        }
-      }
-    }finally{checking=null;}
+  const p=panels.get(b.panel);
+  if(!p||p.owner!==owner(req)||p.version!==b.version||provider!==b.provider)return fail(409,'expired');
+  if(path!=='/api/voice/turn'){
+   if(!only(b,panelFields))return fail(400,'format');
+   if(path==='/api/voice/watch')return watch(p,res);
+   if(path==='/api/voice/close'){drop(p);res.end('{}');return;}
+   return fail(404,'format');
   }
-
-  async function serve(req,res,url,authorize,assets=updates){
-    const path=url.pathname;
-    if(path==='/voice-control.mjs'||path==='/voice-control.css'){
-      if(!provider){res.writeHead(409).end();return;}
-      const pkg=await assets.current();
-      if(!provider||req.method!=='GET'||url.search!=='?v='+pkg.version){res.writeHead(409).end();return;}
-      const js=path.endsWith('.mjs');
-      res.writeHead(200,{'Content-Type':js?'text/javascript; charset=utf-8':'text/css; charset=utf-8'}).end(js?pkg.js:pkg.css);
-      return;
-    }
-    if(req.method!=='POST'||url.search){res.writeHead(405).end();return;}
-    const prior=revision;
-    const input=await jsonBody(req,path==='/api/voice/turn'?(provider==='codex'?26000:1985000):128);
-    if(!input){res.writeHead(400).end();return;}
-    if(!await authorize()||res.destroyed)return;
-    res.setHeader('Content-Type','application/json');
-    if(path==='/api/voice/watch')return watch(res,input.activation);
-    const inactive=()=>res.writeHead(409).end(JSON.stringify({reason:'inactive'}));
-    if(!provider||prior!==revision)return inactive();
-    if(path==='/api/voice/module'){
-      const {version}=await assets.check();
-      if(!provider||prior!==revision)return inactive();
-      res.end(JSON.stringify({version,live:true,provider,failed:assets.failed,activation:revision,remaining:Math.max(0,limit-used.size)}));
-      return;
-    }
-    const engine=engines[provider];
-    if(!validTurn(input,engine.rate)){res.writeHead(400).end();return;}
-    const pkg=await assets.current();
-    if(input.provider!==provider||prior!==revision||input.activation!==revision)return inactive();
-    if(pending||input.version!==pkg.version||used.has(input.requestId)){res.writeHead(409).end();return;}
-    if(used.size>=limit){res.writeHead(429).end(JSON.stringify({reason:'limit'}));return;}
-    used.add(input.requestId);
-    const controller=pending=new AbortController();
-    res.once('close',()=>controller.abort());
-    try{
-      const command=await (interpret??engine.interpret)({provider,key:keys.get(provider),audio:input.audio,text:input.text,prompt:pkg.prompt,signal:controller.signal});
-      controller.signal.throwIfAborted();
-      res.end(JSON.stringify({...command,remaining:Math.max(0,limit-used.size)}));
-    }catch(error){
-      const reason=failureReason(error);
-      const stale=controller.signal.aborted||prior!==revision;
-      if(!stale&&(reason==='access'||reason==='quota')){
-        if(reason==='access')keys.delete(provider);
-        deactivate();
-      }
-      if(!res.destroyed){
-        if(stale)inactive();
-        else res.writeHead(502).end(JSON.stringify({reason,remaining:Math.max(0,limit-used.size)}));
-      }
-    }
-    finally{pending=null;}
-  }
-  return {serve,setup,disable,status,get activation(){return provider?revision:undefined;}};
+  if(!validTurn(b))return fail(400,'format');
+  if((await assets.current()).version!==p.version||!panels.has(p.id))return fail(409,'expired');
+  if(p.pending||used.has(b.requestId))return fail(409,'busy');
+  if(used.size>=limit)return fail(429,'limit');
+  used.add(b.requestId);p.pending=true;resetIdle(p);
+  res.once('close',()=>{if(!res.writableFinished)drop(p);});
+  try{
+   const interpret=await p.ready;
+   if(p.controller.signal.aborted||res.destroyed)return fail(409,p.error??'expired');
+   const command=await interpret(b.text.trim());
+   if(p.controller.signal.aborted||before!==activation)return fail(409,'expired');
+   if(!validCommand(command))throw Object.assign(Error(),{reason:'unclear'});
+   resetIdle(p);
+   res.end(JSON.stringify({...command,remaining:Math.max(0,limit-used.size)}));
+  }catch(error){
+   if(!panels.has(p.id))return fail(409,'expired');
+   const why=reason(error);
+   if(why!=='unclear')failed(p,why);
+   if(!res.destroyed)fail(502,why);
+  }finally{p.pending=false;}
+ }
+ return {serve,setup,disable:()=>disable(),status,get activation(){return activation;}};
 }

@@ -29,24 +29,25 @@ const environmentPath=join(temp,'environment.json');await createEnvironment(envi
 const deviceLogins=globalThis.uxDeviceLogins=createDeviceLogins({path:join(temp,'device-logins.json'),authenticate:async()=>`${b64({alg:'none'})}.${b64({exp:Math.floor(Date.now()/1000)+3600,n:Math.random()})}.x`});
 const origins=[];
 const voiceMock=globalThis.uxVoice={turns:0};
-const voiceCheck=async({key,provider})=>{
- if(provider==='codex'&&key===undefined)return;
- if(key!==(provider==='openai'?'sk-synthetic-only-for-openai':'synthetic-live-test'))throw Object.assign(Error('mock rejection'),{reason:'access'});
-};
-const voiceInterpret=async({audio,text,provider})=>{
- voiceMock.turns++;
- voiceMock.provider=provider;
- if(text){
-   voiceMock.transcript=text;
-   if(audio!==undefined||!voiceMock.intent)throw Error('missing synthetic intent');
-   const result=voiceMock.intent;
-   voiceMock.intent=null;
-   return result;
+const voiceFactory=provider=>({
+ async check(){
+   if(voiceMock.reject)throw Object.assign(Error('mock rejection'),{reason:'access'});
+ },
+ async open({signal}){
+   voiceMock.opened=(voiceMock.opened??0)+1;
+   signal.addEventListener('abort',()=>voiceMock.closed=(voiceMock.closed??0)+1,{once:true});
+   return async text=>{
+     voiceMock.turns++;
+     voiceMock.provider=provider;
+     voiceMock.transcript=text;
+     if(!text||!voiceMock.intent)throw Error('missing synthetic intent');
+     const result=voiceMock.intent;
+     voiceMock.intent=null;
+     return result;
+   };
  }
- if(Buffer.from(audio,'base64').length<8000)throw Error('short recording');
- return {action:'list',filter:'working'};
-};
-const app=createServer({origins,voiceCheck,voiceInterpret,voiceUpdates:createVoiceUpdates(),upstream:hub.url,sessionId:ids.claude,sessions:sessionList,pairing,deviceLogins,environmentPath});await new Promise(r=>app.listen(0,'127.0.0.1',r));
+});
+const app=createServer({origins,voiceFactory,voiceUpdates:createVoiceUpdates(),upstream:hub.url,sessionId:ids.claude,sessions:sessionList,pairing,deviceLogins,environmentPath});await new Promise(r=>app.listen(0,'127.0.0.1',r));
 const base=`http://127.0.0.1:${app.address().port}`;
 // The Mac app opens the setup page with this key in the fragment (see setup/setup-key.mjs).
 globalThis.uxSetupKey=app.setupKey;
@@ -54,10 +55,10 @@ const remoteBase='http://localhost:'+app.address().port;
 origins.push(remoteBase);
 globalThis.uxVoice.remote=remoteBase;
 globalThis.uxVoice.local=base;
-globalThis.uxVoice.configure=async key=>{
+globalThis.uxVoice.configure=async provider=>{
  const response=await fetch(base+'/api/environment/voice',{method:'POST',
    headers:{Origin:base,'Content-Type':'application/json','X-Setup-Nonce':app.setupKey},
-   body:JSON.stringify(key==='codex'?{provider:'codex',limit:50}:key?{provider:'google',key}:{key:''})});
+   body:JSON.stringify(provider?{provider,limit:50}:{enabled:false})});
  return response.status;
 };
 // Scenarios marked localFiles get a server whose sessions run on this Mac in the fixture project,
