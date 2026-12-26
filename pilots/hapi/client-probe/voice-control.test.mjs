@@ -56,3 +56,18 @@ test('subscription mode recognizes speech first and never uses an audio API key'
   const {voiceMode}=await import('./voice-control.mjs');
   assert.deepEqual(voiceMode({live:true,provider:'codex'}),{label:'ChatGPT'});
 });
+
+test('dialog replies report only the actual outcome and leave approval and sending to the user',async()=>{
+ const {voiceReply}=await import('./voice-control.mjs');
+ assert.match(voiceReply({action:'list',rows:[]},{filter:'working'}),/작업 중.*없/);
+ assert.match(voiceReply({action:'list',rows:rows.slice(0,2)},{action:'list',filter:'approval'}),/승인.*2개/);
+ assert.match(voiceReply({action:'list',rows},{action:'draft'}),/어느 대화/);
+ assert.match(voiceReply({action:'draft'},null,'회귀 검사'),/회귀 검사.*초안.*직접/);
+ for(const action of ['open','files','changes','result']){
+  assert.ok(voiceReply({action},null,'회귀 검사').includes('회귀 검사'));
+ }
+ assert.throws(()=>voiceReply({action:'approve'}));
+});
+test('a fresh conversation cannot infer an ordinal until a list has been shown',()=>{
+ assert.throws(()=>resolveCommand({action:'open',index:1},rows,[],rows[1].id),/목록/);
+});

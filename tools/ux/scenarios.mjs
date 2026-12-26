@@ -42,18 +42,30 @@ export const scenarios=[
     globalThis.uxVoice.intent={action:'open',index:2};
     await ui.evaluate("window.expectedTitle=document.querySelector('#voice-control section button:nth-child(2) strong').textContent;document.querySelector('#voice-control input').value='두 번째 거 열어';true");
     await ui.click('#voice-control form button');
-    if(globalThis.uxVoice.provider!=='agy'||!await ui.evaluate("!document.querySelector('#voice-control')&&document.getElementById('title').textContent.includes(expectedTitle)"))throw Error('선택 대상 불일치');
+    if(globalThis.uxVoice.provider!=='agy'||!await ui.evaluate("document.querySelector('.vc-turn:last-child .vc-response').textContent.includes(expectedTitle)&&document.getElementById('title').textContent.includes(expectedTitle)"))throw Error('선택 대상 불일치');
   }],
   ['지시 내용을 초안에 넣고 전송은 보류',async ui=>{
-    await ui.click('#open-voice');
     const before=globalThis.uxHub.hits.length;
     globalThis.uxVoice.intent={action:'draft',text:'실패 원인 확인해 줘'};
     await ui.evaluate("document.querySelector('#voice-control input').value='지시 실패 원인 확인해 줘';true");
     await ui.click('#voice-control form button');
     if(globalThis.uxHub.hits.slice(before).some(call=>call.startsWith('POST ')&&!call.endsWith('/messages/queued-state'))||!await ui.evaluate("document.getElementById('prompt').value==='실패 원인 확인해 줘'"))throw Error('초안 확인 실패');
   }],
+  ['작업 화면을 본 뒤 같은 대화창으로 복귀',async ui=>{
+    const opened=globalThis.uxVoice.opened;
+    if(!await ui.evaluate("document.querySelector('.vc-turn:last-child .vc-response').textContent.includes('초안')"))throw Error('초안 처리 결과 누락');
+    await ui.click('.vc-work');
+    await ui.expectVisible('#prompt');
+    if(!await ui.evaluate("!document.querySelector('#voice-control').open&&document.getElementById('prompt').value==='실패 원인 확인해 줘'"))throw Error('작업 화면 전환 실패');
+    await ui.click('#voice-resume .vc-return');
+    if(globalThis.uxVoice.opened!==opened||!await ui.evaluate("document.querySelectorAll('.vc-turn').length===3&&document.querySelector('#voice-control').open"))throw Error('대화가 초기화됨');
+  }],
+  ['인식이 먼저 끝나면 작업 초안과 별개로 명령 입력란에서 검토',async ui=>{
+    const turns=globalThis.uxVoice.turns;
+    await ui.click('.vc-mic');
+    if(globalThis.uxVoice.turns!==turns||!await ui.evaluate("document.querySelector('#voice-control input').value==='두 번째 거 열어'&&document.getElementById('prompt').value==='실패 원인 확인해 줘'&&document.querySelectorAll('.vc-turn').length===3&&!document.querySelector('.vc-status').hidden"))throw Error('자동 종료된 음성 처리 오류');
+  }],
   ['Mac에서 모드를 끄면 녹음 중단과 패널 닫기, 기존 초안 보존',async ui=>{
-    await ui.click('#open-voice');
     await ui.evaluate("SpeechRecognition.prototype.start=function(){this.onstart()};SpeechRecognition.prototype.abort=function(){window.ended=true};true");
     await ui.click('.vc-mic');
     await ui.expectVisible('.vc-cancel');
@@ -78,12 +90,12 @@ export const scenarios=[
      ['음성 인식 중에는 AI로 보내지 않음',async ui=>{
        if(remote)await ui.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
        const source=remote?`window.SpeechRecognition=class{
-         start(){this.onstart();this.onresult({results:[[{transcript:'${sentence}'}]]});}
+         start(){this.onstart();this.onresult({results:[[{transcript:'인식 중'}]]});this.onresult({results:[[{transcript:'${sentence}'}]]});}
          stop(){this.onend();}abort(){}
        }`:`window.webkit={messageHandlers:{maricode:{postMessage(msg){
          const [action,id]=msg.split(':');
          const send=(type,text)=>window.maricodeVoiceEvent({id,type,text});
-         if(action==='voice-start'){send('ready');send('result','${sentence}');}
+         if(action==='voice-start'){send('ready');send('result','인식 중');send('result','${sentence}');}
          if(action==='voice-stop')send('end');
        }}}}`;
        await ui.send('Page.addScriptToEvaluateOnNewDocument',{source});
@@ -93,15 +105,18 @@ export const scenarios=[
        await ui.click('#open-voice');
        if(!await ui.evaluate("document.querySelector('.vc-engine').textContent.includes('5분')&&document.querySelector('#voice-control footer small').textContent.includes('구독 사용량')"))throw Error('자동 종료 또는 사용량 안내 누락');
        count=globalThis.uxVoice.turns;
+       if(!await ui.evaluate("!!document.querySelector('#voice-control [role=log]')&&!document.querySelector('.vc-turn')"))throw Error('독립 대화창 누락');
+     }],
+     ['인식 중인 문장을 한 말풍선에서 갱신',async ui=>{
        await ui.click('.vc-mic');
-       if(globalThis.uxVoice.turns!==count||!await ui.evaluate(`document.querySelector('.vc-status').textContent.includes('${sentence}')`))throw Error('녹음 중 전송 또는 표시 실패');
+       if(globalThis.uxVoice.turns!==count||!await ui.evaluate(`document.querySelector('.vc-listening .vc-utterance span').textContent==='${sentence}'&&document.querySelectorAll('.vc-turn').length===1`))throw Error('녹음 중 전송 또는 표시 실패');
      }],
      ['명령 마치기 후 모의 AI의 승인 대기 목록 응답을 적용',async ui=>{
        globalThis.uxVoice.intent={action:'list',filter:'approval'};
        await ui.click('.vc-mic');
        const result=globalThis.uxVoice;
        if(result.turns!==count+1||result.provider!=='codex'||result.transcript!==sentence)throw Error('구독 해석 요청 불일치');
-       if(!await ui.evaluate("document.querySelectorAll('#voice-control section button').length>0&&[...document.querySelectorAll('#voice-control section small')].every(e=>e.textContent.includes('승인 필요'))&&!document.getElementById('prompt').value"))throw Error('승인 목록 표시 실패');
+       if(!await ui.evaluate("!document.querySelector('.vc-listening')&&document.querySelectorAll('.vc-turn').length===1&&document.querySelector('.vc-response').textContent.includes('승인')&&document.querySelectorAll('#voice-control section button').length>0&&[...document.querySelectorAll('#voice-control section small')].every(e=>e.textContent.includes('승인 필요'))&&!document.getElementById('prompt').value"))throw Error('승인 목록 표시 실패');
      }],
      ['승인 대기 목록의 두 번째 결과를 같은 세션에서 확인',async ui=>{
        const before=globalThis.uxVoice.opened;
@@ -109,19 +124,35 @@ export const scenarios=[
        await ui.evaluate("window.second=document.querySelector('#voice-control section button:nth-child(2) strong').textContent;document.querySelector('#voice-control input').value='그중 두 번째는 뭐라고 했어?';true");
        await ui.click('#voice-control form button');
        await ui.wait(500);
-       if(globalThis.uxVoice.opened!==before||globalThis.uxVoice.turns!==count+2||!await ui.evaluate("document.querySelector('.vc-scope').textContent.includes(second)&&document.querySelector('.vc-answer:not([hidden])').textContent.length>0"))throw Error('두 번째 결과 확인 실패');
+       if(globalThis.uxVoice.opened!==before||globalThis.uxVoice.turns!==count+2||!await ui.evaluate("document.querySelector('.vc-turn:last-child .vc-response').textContent.includes(second)&&document.querySelector('.vc-answer').textContent.length>0&&document.querySelectorAll('.vc-turn').length===2&&document.querySelectorAll('.vc-turn:first-child section button').length===2"))throw Error('두 번째 결과 확인 실패');
      }],
      ['같은 세션에서 후속 명령 해석',async ui=>{
        const before=globalThis.uxVoice.opened;
        globalThis.uxVoice.intent={action:'list',filter:'working'};
        await ui.evaluate("document.querySelector('#voice-control input').value='그럼 작업 중인 건?';true");
        await ui.click('#voice-control form button');
-       if(globalThis.uxVoice.opened!==before||globalThis.uxVoice.turns!==count+3||!await ui.evaluate("document.querySelectorAll('#voice-control section button').length===2"))throw Error('후속 명령 실패');
+       if(globalThis.uxVoice.opened!==before||globalThis.uxVoice.turns!==count+3||!await ui.evaluate("document.querySelectorAll('.vc-turn:last-child section button').length===2&&document.querySelectorAll('.vc-turn:first-child section button:enabled').length===0&&!!document.querySelector('.vc-answer')"))throw Error('후속 명령 실패');
+     }],
+     ['취소한 음성은 기록과 구독 요청에 남기지 않음',async ui=>{
+       await ui.click('.vc-mic');
+       await ui.click('.vc-cancel');
+       if(globalThis.uxVoice.turns!==count+3||!await ui.evaluate("document.querySelectorAll('.vc-turn').length===3&&!document.querySelector('#voice-control input').value"))throw Error('취소한 음성 잔류');
+     }],
+     ['닫고 다시 열면 이전 대화 기록이 없음',async ui=>{
+       await ui.click('.vc-close');
+       await ui.click('#open-voice');
+       if(!await ui.evaluate("!!document.querySelector('#voice-control[open]')&&!document.querySelector('.vc-turn,.vc-answer')"))throw Error('종료한 대화 노출');
+     }],
+     ['작업 화면에서 대화를 작게 유지',async ui=>{
+       await ui.click('.vc-fold');
+       await ui.expectVisible('#voice-resume .vc-return');
+       await ui.expectVisible('#voice-input');
+       if(await ui.evaluate("document.querySelector('#voice-control').open||!document.querySelector('#open-voice').hidden"))throw Error('작업 화면에서 중복 대화 연결');
      }],
      ['구독 모드 해제 후 받아쓰기 보존',async ui=>{
        await globalThis.uxVoice.configure('');
        await ui.wait(600);
-       if(globalThis.uxVoice.opened!==globalThis.uxVoice.closed||await ui.evaluate("!!document.querySelector('#open-voice,#voice-control')"))throw Error('명령 화면 또는 세션이 남음');
+       if(globalThis.uxVoice.opened!==globalThis.uxVoice.closed||await ui.evaluate("!!document.querySelector('#open-voice,#voice-control,#voice-resume')"))throw Error('명령 화면 또는 세션이 남음');
        await ui.expectVisible('#voice-input');
      }]
    ]};
