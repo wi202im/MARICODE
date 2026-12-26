@@ -20,8 +20,11 @@ const bounded=(n,max)=>Number.isInteger(n)&&n>=1&&n<=max;
 const validTurn=b=>only(b,[...panelFields,'requestId','text'])&&typeof b.requestId==='string'&&
  /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(b.requestId)&&typeof b.text==='string'&&!!b.text.trim()&&b.text.length<=4000;
 
-export function createVoiceService(updates,accountConfig,factory=provider=>createVoiceEngine(accountConfig,provider),idleMs){
+export function createVoiceService(updates,accountConfig,factory=provider=>createVoiceEngine(accountConfig,provider),idleMs,device=async()=>null){
  const panels=new Map(),used=new Set();
+ const deviceOf=req=>device((req.headers.authorization??'').slice(7));
+ // A login refreshed while the panel is open has a new token but is still the same registered device.
+ const mine=async(p,req)=>p.owner===owner(req)||!!p.device&&p.origin===req.headers.origin&&p.device===await deviceOf(req);
  let provider=null,engine,checking,activation,limit=50,idleMinutes=5;
  const status=()=>({live:!!provider,provider,limit,idleMinutes,used:used.size});
  function drop(p,why='expired'){
@@ -114,10 +117,10 @@ export function createVoiceService(updates,accountConfig,factory=provider=>creat
   if(path==='/api/voice/module'){
    if(!only(b,['activation']))return fail(400,'format');
    const pkg=await assets.check();
-   const {version,prompt}=pkg;
+   const {version,prompt}=pkg,from=await deviceOf(req);
    if(!provider||before!==activation||res.destroyed)return fail(409,'inactive');
    if(panels.size>=8)return fail(429,'busy');
-   const p={id:randomUUID(),owner:owner(req),assets,pkg,version,controller:new AbortController(),watchers:new Set()};
+   const p={id:randomUUID(),owner:owner(req),origin:req.headers.origin,device:from,assets,pkg,version,controller:new AbortController(),watchers:new Set()};
    panels.set(p.id,p);resetIdle(p);lease(p);
    const selected=engine;
    p.ready=Promise.resolve().then(()=>selected.open({signal:p.controller.signal,prompt}))
@@ -126,10 +129,11 @@ export function createVoiceService(updates,accountConfig,factory=provider=>creat
    return;
   }
   const p=panels.get(b.panel);
-  if(!p||p.assets!==assets||p.owner!==owner(req)||p.version!==b.version||provider!==b.provider)return fail(409,'expired');
+  if(!p||p.assets!==assets||!await mine(p,req)||!panels.has(p.id)||p.version!==b.version||provider!==b.provider)return fail(409,'expired');
   if(path!=='/api/voice/turn'){
    if(!only(b,panelFields))return fail(400,'format');
    if(path==='/api/voice/watch')return watch(p,res);
+   if(path==='/api/voice/touch'){resetIdle(p);res.end('{}');return;}
    if(path==='/api/voice/close'){drop(p);res.end('{}');return;}
    return fail(404,'format');
   }

@@ -709,3 +709,46 @@ test('long-running upload cache accepts new files and never forwards expired or 
  }
  assert.equal(forwarded,108);
 });
+
+test('ending a device closes its open event stream; every other device may reconnect',async t=>{
+ const {mkdtemp,rm}=await import('node:fs/promises');const {tmpdir}=await import('node:os');const {join}=await import('node:path');
+ const {createPairing}=await import('./pairing.mjs');const {createDeviceLogins}=await import('./device-logins.mjs');const {createEnvironment}=await import('./environment.mjs');
+ const dir=await mkdtemp(join(tmpdir(),'device-stream-')),environmentPath=join(dir,'environment.json');
+ await createEnvironment(environmentPath).save({revision:0,roles:{local:true,server:true,remote:false}});
+ const b64=v=>Buffer.from(JSON.stringify(v)).toString('base64url');let n=0;const jwt=()=>`${b64({alg:'HS256'})}.${b64({exp:Math.floor(Date.now()/1000)+3600,n:++n})}.s`;
+ const hub=http.createServer((req,res)=>{if(req.url.startsWith('/api/events')){res.writeHead(200,{'Content-Type':'text/event-stream'});res.write('data: {}\n\n');return;}res.setHeader('Content-Type','application/json');res.end('{"sessions":[]}');});
+ await new Promise(r=>hub.listen(0,'127.0.0.1',r));
+ let clock=Date.now();const deviceLogins=createDeviceLogins({path:join(dir,'devices.json'),authenticate:async()=>jwt(),now:()=>clock}),origins=[];
+ const server=createServer({upstream:`http://127.0.0.1:${hub.address().port}`,origins,environmentPath,sessions:[{id,label:'one'}],pairing:createPairing({authenticate:async()=>jwt()}),deviceLogins});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ t.after(()=>{for(const s of [server,hub]){s.closeAllConnections();s.close();}return rm(dir,{recursive:true,force:true});});
+ const local=`http://127.0.0.1:${server.address().port}`,remote=`http://localhost:${server.address().port}`;origins.push(remote);
+ const post=(origin,path,body,token='fixture')=>fetch(origin+path,{method:'POST',headers:{origin,'content-type':'application/json',authorization:'Bearer '+token},body:JSON.stringify(body)});
+ const stream=async token=>{const r=await fetch(remote+'/api/events?sessionId='+id,{headers:{authorization:'Bearer '+token}});assert.equal(r.status,200);const reader=r.body.getReader();await reader.read();return reader;};
+ const ended=reader=>Promise.race([reader.read().then(v=>v.done,()=>true),new Promise(r=>setTimeout(r,1500,false))]);
+ const first=jwt(),device=await deviceLogins.register('iPhone · Safari',first);
+ let open=await stream(first);
+ assert.equal((await post(local,'/api/devices',{action:'revoke',id:device.id})).status,200);
+ assert.equal(await ended(open),true);assert.equal((await fetch(remote+'/api/events?sessionId='+id,{headers:{authorization:'Bearer '+first}})).status,401);
+ // A copied secret used later revokes the device by itself; its stream ends too.
+ const second=jwt(),copied=await deviceLogins.register('Android · Chrome',second);await deviceLogins.refresh(copied.id,copied.secret);
+ open=await stream(second);clock+=61000;
+ assert.equal((await post(remote,'/api/device-refresh',{id:'unknown',secret:'x'})).status,401);
+ const still=await Promise.race([open.read().then(()=>'ended',()=>'ended'),new Promise(r=>setTimeout(r,200,'open'))]);assert.equal(still,'open','a wrong secret must not disconnect anyone');
+ assert.equal((await post(remote,'/api/device-refresh',copied)).status,401);
+ await assert.rejects(async()=>{const r=await fetch(remote+'/api/events?sessionId='+id,{headers:{authorization:'Bearer '+second}});if(r.status===401)throw Error('refused');});
+ assert.equal(await ended(open),true);
+});
+test('request bodies are limited by bytes and split characters stay intact',async t=>{
+ const {mkdtemp,rm}=await import('node:fs/promises');const {tmpdir}=await import('node:os');const {join}=await import('node:path');
+ const {createEnvironment}=await import('./environment.mjs');const dir=await mkdtemp(join(tmpdir(),'body-')),environmentPath=join(dir,'environment.json');
+ await createEnvironment(environmentPath).save({revision:0,roles:{local:true,server:false,remote:false}});
+ let seen;const server=createServer({upstream:'http://127.0.0.1:1',sessionId:id,environmentPath,registrationService:{list:async()=>[],register:async v=>{seen=v;return {};}}});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>{server.closeAllConnections();server.close();return rm(dir,{recursive:true,force:true});});
+ const port=server.address().port,origin=`http://127.0.0.1:${port}`;
+ const send=(path,parts)=>new Promise((resolve,reject)=>{const req=http.request({port,host:'127.0.0.1',path,method:'POST',headers:{origin,'x-setup-nonce':server.setupKey,'content-type':'application/json'}},res=>{res.resume();resolve(res.statusCode);});req.on('error',reject);(async()=>{for(const p of parts){req.write(p);await new Promise(r=>setTimeout(r,20));}req.end();})();});
+ const raw=Buffer.from('{"path":"한글"}');
+ assert.equal(await send('/api/environment/accounts/registration',[raw.subarray(0,10),raw.subarray(10)]),200);assert.equal(seen.path,'한글');
+ assert.equal(await send('/api/environment/accounts/registration',['x'.repeat(4097)]),413);
+ assert.equal(await send('/api/environment/accounts/registration',['가'.repeat(1366)]),413,'counted in bytes');
+});

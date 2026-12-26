@@ -19,6 +19,7 @@ export async function startGemini(connection,prompt){
  const limits=agyLimitRecord(JSON.parse(raw));
  if(limits.state!=='ok')throw failure('access');
  if(limits.windows.some(w=>w.remainingPercent<=0))throw failure('quota');
+ // shortcut: the CLI does not report which Google account answers, so a switch cannot be detected. Compare identities once it does.
  if(!prompt)return {};
  const rpc=openRpc(connection,connection.args);
  let response;

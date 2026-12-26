@@ -59,7 +59,8 @@ final class VoiceInput {
                     self.cancelLocal = stream.cancel
                     self.capture(id, engine, format, stream.append)
                 } catch {
-                    if self.id == id { self.fail("한국어 음성 인식을 시작하지 못했습니다. 키보드 받아쓰기를 이용하세요.") }
+                    guard self.id == id, self.finishTimer == nil else { return }
+                    self.listenLegacy(id, engine, format)
                 }
             }
             return

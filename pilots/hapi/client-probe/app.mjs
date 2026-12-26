@@ -153,6 +153,7 @@ if(workspaceLayout){
     else await refresh();
     signal.throwIfAborted();
     if(expected!==epoch||!token||id!==sessionId||session?.id!==id)throw Error('대화 전환을 확인하지 못했습니다.');
+    if(!$('new-task-panel').hidden)$('close-new-task').click();
     workspaceDrawer(false);
     workspacePanel('chat');
     fileTabs?.show(null);
@@ -220,6 +221,7 @@ if(workspaceLayout){
       if(!info.live||info.activation!==id||!info.panel)throw Error('AI 대화 설정이 바뀌었습니다. 다시 열어 주세요.');
       const {showVoice}=await loadVoice(info.version);
       if(mine!==epoch||!token||document.hidden||id!==activation){release();return;}
+      const touch=()=>{if(!watcher.signal.aborted)void api('/api/voice/touch',{method:'POST',body:details}).catch(()=>{});};
       async function interpretText(text,signal){
         const body={...details,requestId:crypto.randomUUID(),text};
         try{
@@ -242,7 +244,8 @@ if(workspaceLayout){
         }
       }
       closeVoice=showVoice({
-        context:()=>epoch,current:()=>sessionId,rows:voiceRows,open:openVoiceTarget,
+        // The panel asks for these only when the user acts, so its buttons count as use too.
+        context:()=>epoch,current:()=>sessionId,rows:()=>{touch();return voiceRows();},open:(...args)=>{touch();return openVoiceTarget(...args);},
         closed:()=>{release();closeVoice=null;},
         dictating:()=>voiceInput.active,recognition:voiceInput.recognition,recognize:voiceInput.command,interpretText
       },info,{});

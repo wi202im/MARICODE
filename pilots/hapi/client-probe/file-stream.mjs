@@ -10,11 +10,13 @@ export function createFileLinks({ttl=15*60*1000,max=200,now=Date.now}={}){
  const prune=()=>{for(const [k,v] of links)if(v.expires<=now())links.delete(k);while(links.size>=max)links.delete(links.keys().next().value);};
  return {
   // file must already be the real path of a file inside the session folder.
-  async issue(file){
+  async issue(file,remote=false){
    const type=mediaType(file);if(!type)throw Object.assign(Error('Not a media file'),{status:415});
    if(!(await stat(file)).isFile())throw Object.assign(Error('Not a file'),{status:403});
-   prune();const token=randomBytes(32).toString('hex');links.set(token,{file,type,expires:now()+ttl});return '/file-raw/'+token;
+   prune();const token=randomBytes(32).toString('hex');links.set(token,{file,type,remote,expires:now()+ttl});return '/file-raw/'+token;
   },
+  // A link works without a login, so ending a device's access must also end the links it may hold.
+  dropRemote(){for(const [k,v] of links)if(v.remote)links.delete(k);},
   async serve(req,res,token){
    const link=links.get(token);
    if(!link||link.expires<=now()){links.delete(token);res.writeHead(404).end();return;}

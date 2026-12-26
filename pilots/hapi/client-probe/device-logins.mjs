@@ -17,7 +17,7 @@ export function createDeviceLogins({path,authenticate,now=Date.now}){
   for(const [id,d] of Object.entries(s.devices))if(t-d.lastUsed>=idleMs)delete s.devices[id];
   s.revoked=s.revoked.filter(r=>r.exp>t);
   const out=await fn(s,t);await save(s);revokedCache=s.revoked;return out;});chain=next.catch(()=>{});return next;}
- const remember=(d,token)=>{d.tokens=[...(d.tokens??[]),{hash:hash(token),exp:expiry(token)}].slice(-3);};
+ const remember=(d,token)=>{d.tokens=[...(d.tokens??[]),{hash:hash(token),exp:expiry(token)}].filter(x=>x.exp>now());};
  function drop(s,id){const d=s.devices[id];if(!d)return;s.revoked.push(...d.tokens.filter(x=>x.exp>now()));delete s.devices[id];}
  return {
   async register(name,token){
@@ -40,11 +40,13 @@ export function createDeviceLogins({path,authenticate,now=Date.now}){
     if(d.previous&&same(given,d.previous.hash)){drop(s,id);return null;}
     throw refused(401,ended);
    });
-   if(!result)throw refused(401,ended);return result;
+   if(!result)throw Object.assign(refused(401,ended),{revoked:true});return result;
   },
   async forget(id,secret){return update(s=>{const d=s.devices[id];if(!d||!same(hash(String(secret)),d.hash))throw refused(401,'Unknown device');drop(s,id);});},
   async revoke(id){return update(s=>{drop(s,id);});},
   async list(){return update(s=>Object.entries(s.devices).map(([id,d])=>({id,name:d.name,created:d.created,lastUsed:d.lastUsed})).sort((a,b)=>b.lastUsed-a.lastUsed));},
+  // The registered device a token was issued to, so its refreshed token is recognised as the same device.
+  async device(token){const h=hash(String(token)),s=await load();return Object.keys(s.devices).find(id=>s.devices[id].tokens.some(x=>x.hash===h&&x.exp>now()))??null;},
   // Checked on every request, so it reads the file once and then follows this process's own writes.
   async revoked(token){revokedCache??=(await load()).revoked;const h=hash(String(token));return revokedCache.some(r=>r.hash===h&&r.exp>now());}
  };

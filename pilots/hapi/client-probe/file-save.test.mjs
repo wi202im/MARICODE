@@ -80,3 +80,11 @@ test('file save route: Hub authorization, this Mac only, project paths only, no 
  const config=await(await fetch(origin+'/config')).json();assert.equal(config.fileEdit,true);
  const remote=await(await fetch(origin+'/config',{headers:{'X-Forwarded-For':'100.64.0.2'}})).json();assert.equal(remote.fileEdit,false);
 });
+
+test('saving keeps the byte order mark the editor cannot show',async t=>{
+ const root=await project(t),bom=Buffer.from([0xef,0xbb,0xbf]),before=Buffer.concat([bom,Buffer.from('이름,값\n')]);await writeFile(join(root,'a.csv'),before);
+ const first=await saveProjectFile(root,'a.csv','이름,값\n가,1\n',sha(before));
+ const after=await readFile(join(root,'a.csv'));assert.deepEqual(after,Buffer.concat([bom,Buffer.from('이름,값\n가,1\n')]));
+ assert.equal(first.hash,sha(after));assert.equal(first.size,after.length);
+ await saveProjectFile(root,'a.csv','\ufeffx',first.hash);assert.deepEqual(await readFile(join(root,'a.csv')),Buffer.concat([bom,Buffer.from('x')]),'never doubled');
+});

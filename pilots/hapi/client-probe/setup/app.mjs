@@ -40,7 +40,7 @@ function showVoiceSetting(voice,selected,reason){
   const label=live?voiceServices[provider]+' 사용 중':'AI 대화 꺼짐';
   $('voice-badge').textContent=label;
   $('voice-provider').value=selected;
-  $('voice-subscription').textContent='확정한 명령 문장을 '+name+'에 보내며 구독 사용량이 차감됩니다. 이 Mac과 연결 기기가 한도를 공유하며 실패한 해석도 포함됩니다. '+(selected==='agy'?'Google 계정으로 로그인한 공식 agy가 필요합니다. CLI에 명령 기록이 남을 수 있습니다.':'이 Mac의 AI 연결에서 ChatGPT로 로그인한 Codex가 필요합니다.');
+  $('voice-subscription').textContent='확정한 명령 문장을 '+name+'에 보내며 구독 사용량이 차감됩니다. 이 Mac과 연결 기기가 한도를 공유하며 실패한 해석도 포함됩니다. '+(selected==='agy'?'Google 계정으로 로그인한 공식 agy가 필요합니다. CLI에 명령 기록이 남을 수 있습니다. 어느 Google 계정인지는 확인할 수 없으니, agy의 계정을 바꿨다면 이 모드를 껐다가 다시 켜세요.':'이 Mac의 AI 연결에서 ChatGPT로 로그인한 Codex가 필요합니다.');
   $('voice-disable').disabled=!live;
   $('voice-enable').textContent=live?(provider===selected?'구독 확인 후 변경':'구독 확인 후 전환'):'구독 확인 후 켜기';
   $('voice-limit').value=limit;

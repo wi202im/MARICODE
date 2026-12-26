@@ -34,9 +34,12 @@ export async function saveProjectFile(root,path,content,expectedHash){
  try{
   let s;try{s=await lstat(file);}catch{return {success:false,reason:'NOT_FILE'};}
   if(!s.isFile())return {success:false,reason:'NOT_FILE'};
-  const next=Buffer.from(content,'utf8');
-  if(s.size>editLimit||next.length>editLimit)return {success:false,reason:'TOO_LARGE'};
+  if(s.size>editLimit)return {success:false,reason:'TOO_LARGE'};
   const current=await readFile(file);
+  // The editor never sees a byte order mark, so the text it sends back lacks it.
+  const bom=current.subarray(0,3).equals(Buffer.from('\ufeff'))&&!content.startsWith('\ufeff');
+  const next=Buffer.from(bom?'\ufeff'+content:content,'utf8');
+  if(next.length>editLimit)return {success:false,reason:'TOO_LARGE'};
   if(!isText(current)||next.includes(0))return {success:false,reason:'NOT_TEXT'};
   if(sha256(current)!==expectedHash)return {success:false,reason:'FILE_CHANGED'};
   const temp=join(dirname(file),`.${basename(file)}.maricode-${randomUUID()}.tmp`);

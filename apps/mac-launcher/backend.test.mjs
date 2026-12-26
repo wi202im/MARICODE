@@ -39,6 +39,11 @@ test('navigation mutation prevents shutdown until its atomic update completes',a
  const backend=await startBackend({directory,binary:'/bin/echo',accountConfig:join(directory,'accounts.json')},{idle:async()=>{},launch:async()=>({close:async()=>{}}),runner:()=>({status:async()=>({phase:'running'}),close:async()=>{},manage:async()=>gate})});
  const editing=backend.runnerService.manage();await assert.rejects(backend.close(),/pending/);release();await editing;await backend.close();
 });
+test('pulling a branch prevents shutdown until Git finishes',async t=>{
+ const directory=await mkdtemp(join(tmpdir(),'maricode-pull-close-'));t.after(()=>rm(directory,{recursive:true,force:true}));let release;const gate=new Promise(r=>release=r);
+ const backend=await startBackend({directory,binary:'/bin/echo',accountConfig:join(directory,'accounts.json')},{idle:async()=>{},launch:async()=>({close:async()=>{}}),runner:()=>({status:async()=>({phase:'running'}),close:async()=>{},branchPull:async()=>gate})});
+ const pulling=backend.runnerService.branchPull();await assert.rejects(backend.close(),/pending/);release();await pulling;await backend.close();
+});
 test('resume reconciliation excludes shutdown while its readback is outstanding',async t=>{
  const directory=await mkdtemp(join(tmpdir(),'maricode-resume-close-'));t.after(()=>rm(directory,{recursive:true,force:true}));let release;const gate=new Promise(r=>release=r);
  const backend=await startBackend({directory,binary:'/bin/echo',accountConfig:join(directory,'accounts.json')},{idle:async()=>{},launch:async()=>({close:async()=>{}}),runner:()=>({status:async()=>({phase:'running'}),close:async()=>{},reconcileResume:async()=>gate})});

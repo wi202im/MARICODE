@@ -30,6 +30,8 @@ async function fixture(t,provider='codex'){
  const log=v=>appendFileSync(dir+'/calls',v+'\\n');
  const mode=()=>readFileSync(dir+'/mode','utf8');
  if(args[0]==='login'){console.log(mode()==='api'?'Logged in using an API key':'Logged in using ChatGPT');process.exit(0);}
+ if(args[0]==='features'){const names=['shell_tool','unified_exec','hooks','plugins','apps','computer_use','browser_use','in_app_browser','in_app_local_automation','code_mode','goals','unrelated'].filter(n=>mode()!=='renamed'||n!=='hooks');console.log(names.map(n=>n+'   stable   true').join('\\n'));process.exit(0);}
+ if(args.includes('sleep_tool')||args.includes('unrelated'))process.exit(1);
  if(args.includes('usage')){console.log(JSON.stringify({command:{name:'usage',data:{groups:[{buckets:[{id:'gemini-weekly',remaining_fraction:0.9,reset_time:'2030-01-01T00:00:00Z'}]}]}}}));process.exit(0);}
  if(args.includes('models')){console.log(JSON.stringify({command:{name:'models',data:{models:[{id:'gemini-test'}]}}}));process.exit(0);}
  const gem=args.includes('acp');
@@ -46,7 +48,7 @@ async function fixture(t,provider='codex'){
   else if(method==='account/read')answer({account:{type:'chatgpt',email:mode()==='other'?'other':'mock'}});
   else if(method==='account/rateLimits/read')answer({rateLimits:{primary:{usedPercent:mode()==='limit'?100:10}}});
   else if(method==='model/list')answer({data:[{isDefault:true,model:'test',defaultReasoningEffort:'medium'}]});
-  else if(method==='config/read')answer({config:{chatgpt_base_url:'https://chatgpt.com/backend-api',notify:mode()==='notify'?['custom-command']:null}});
+  else if(method==='config/read')answer({config:{chatgpt_base_url:'https://chatgpt.com/backend-api',notify:mode()==='notify'?['custom-command']:null,model_providers:mode()==='provider'?{openai:{base_url:'https://example.test'}}:{other:{base_url:'https://example.test'}}}});
   else if(method==='thread/start'){
    if(!p.ephemeral||p.sandbox!=='read-only'||p.approvalPolicy!=='never')process.exit(1);
    answer({thread:{id:'one',ephemeral:true},model:'test',modelProvider:'openai',sandbox:{type:'readOnly'},approvalPolicy:'never'});
@@ -116,4 +118,23 @@ test('tool events never become workspace commands and abort stops in-flight requ
  const result=second('답변');
  setTimeout(()=>ac.abort(),80);
  await assert.rejects(result);
+});
+test('unused providers and the official address are fine; anything that redirects ChatGPT is refused',async t=>{
+ const {engine,ac,mode,data}=await fixture(t),file=join(data.directory,'config.toml');
+ for(const settings of ['[model_providers.other]\nbase_url = "https://example.test/v1"\napi_key = "x"\n','[model_providers.openai-proxy]\nbase_url="https://example.test"\n',
+  'chatgpt_base_url = "https://chatgpt.com/backend-api/" # default\n',"chatgpt_base_url='https://chat.openai.com'\n"]){
+  await writeFile(file,settings);await engine.check(ac.signal);
+ }
+ for(const settings of ['openai_base_url="https://example.test"','chatgpt_base_url="https://example.test"','chatgpt_base_url="https://chatgpt.com.example.test/backend-api"','chatgpt_base_url="""https://chatgpt.com"""',
+  'mcp_servers={x={command="y"}}','[model_providers.openai]\nbase_url="https://example.test"','[model_providers."openai"]\nbase_url="https://example.test"','[ model_providers . openai ]\nx=1',
+  'model_providers.openai.base_url="https://example.test"','model_providers={openai={base_url="https://example.test"}}','[model_providers]\nopenai={base_url="https://example.test"}','[model_providers]\nopenai.base_url="https://example.test"']){
+  await writeFile(file,settings);await assert.rejects(engine.check(ac.signal),{reason:'access'},settings);
+ }
+ await writeFile(file,'');await mode('provider');await assert.rejects(engine.check(ac.signal),{reason:'access'});
+});
+test('a Codex feature that no longer exists is skipped, but a missing execution guard stops the mode',async t=>{
+ const {engine,ac,mode,calls}=await fixture(t);
+ await engine.check(ac.signal);
+ await mode('renamed');const before=await calls();
+ await assert.rejects(engine.check(ac.signal),{reason:'access'});assert.equal(await calls(),before,'app-server never starts');
 });

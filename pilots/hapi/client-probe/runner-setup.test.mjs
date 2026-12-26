@@ -441,8 +441,8 @@ test('a pinned session checks its remote and pulls fast-forward only when no ses
  await writeFile(join(other,'b'),'b');g(other,'add','b');g(other,'commit','-qm','b');g(other,'push','-q','origin','main');
  const projectsPath=join(root,'projects'),project=await projectRegistry(projectsPath).add(source),accountConfig=join(root,'account');
  await writeFile(accountConfig,JSON.stringify({cwd:project.path}));await writeFile(join(directory,'prepared.json'),JSON.stringify({cwd:project.path}));await writeFile(join(directory,'runner-home/settings.json'),JSON.stringify({machineId:'own'}));
- const sid='11111111-1111-4111-8111-111111111111',peer='33333333-3333-4333-8333-333333333333';let peerThinking=true;
- const hub=createServer((req,res)=>{if(req.headers.authorization!=='Bearer synthetic'){res.writeHead(401).end();return;}res.setHeader('Content-Type','application/json');res.end(JSON.stringify({sessions:[{id:sid,active:true,metadata:{machineId:'own',path:project.path,flavor:'claude'}},{id:peer,active:true,thinking:peerThinking,metadata:{machineId:'own',path:project.path,flavor:'codex'}}]}));});
+ const sid='11111111-1111-4111-8111-111111111111',peer='33333333-3333-4333-8333-333333333333';let peerThinking=true,peerRequests=0;
+ const hub=createServer((req,res)=>{if(req.headers.authorization!=='Bearer synthetic'){res.writeHead(401).end();return;}res.setHeader('Content-Type','application/json');res.end(JSON.stringify({sessions:[{id:sid,active:true,metadata:{machineId:'own',path:project.path,flavor:'claude'}},{id:peer,active:true,thinking:peerThinking,pendingRequestsCount:peerRequests,metadata:{machineId:'own',path:project.path,flavor:'codex'}}]}));});
  await new Promise(r=>hub.listen(0,'127.0.0.1',r));t.after(()=>{hub.closeAllConnections();hub.close();return rm(root,{recursive:true,force:true});});
  const service=createRunnerSetup({directory,accountConfig,projectsPath,binary:'/bin/echo',tokenFile:join(root,'token'),hubUrl:`http://127.0.0.1:${hub.address().port}`});
  // Not pinned: nothing is checked or pulled.
@@ -452,7 +452,9 @@ test('a pinned session checks its remote and pulls fast-forward only when no ses
  // Another session working in the same folder blocks the pull; the files stay as they were.
  await assert.rejects(service.branchPull('Bearer synthetic',{id:sid,repos:['api']}),/작업 중/);assert.equal(g(api,'log','-1','--format=%s').toString().trim(),'a');
  await assert.rejects(service.branchPull('Bearer synthetic',{id:sid,repos:['../etc']}),/저장소/);
- peerThinking=false;
+ peerThinking=false;peerRequests=1;
+ await assert.rejects(service.branchPull('Bearer synthetic',{id:sid,repos:['api']}),/작업 중/,'an approval being waited for counts as work');
+ peerRequests=0;
  assert.deepEqual(await service.branchPull('Bearer synthetic',{id:sid,repos:['api']}),[{repo:'api',ok:true}]);
  assert.equal(g(api,'log','-1','--format=%s').toString().trim(),'b');
  await assert.rejects(service.branchRemote('Bearer wrong',sid),e=>e.status===401);

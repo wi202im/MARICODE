@@ -21,10 +21,10 @@ export function createVoiceEngine(config,provider){
   const env=Object.fromEntries(Object.entries(c.env).filter(([k])=>
    ['HOME','USER','LANG','PATH'].includes(k)||codex&&k==='CODEX_HOME'));
   if(!env.HOME||!isAbsolute(env.HOME))throw failure('access');
-  const probe=argv=>new Promise((resolve,reject)=>{
+  const probe=(argv,login=false)=>new Promise((resolve,reject)=>{
    execFile(binary,argv,{env,cwd,signal,timeout:12000,maxBuffer:1024*1024},(error,stdout,stderr)=>{
     if(error)return reject(failure(error.killed?'timeout':'access'));
-    if(codex&&accountStatus('codex',{code:0,stdout,stderr}).method!=='subscription')return reject(failure('access'));
+    if(login&&accountStatus('codex',{code:0,stdout,stderr}).method!=='subscription')return reject(failure('access'));
     resolve(stdout);
    });
   });
@@ -33,8 +33,8 @@ export function createVoiceEngine(config,provider){
    const profile=(await accountProfiles(config).list()).codex;
    if(!profile||c.cliConnectionRequired&&!profile.confirmed)throw failure('access');
    home=profile.accounts[0].path;
-   args=await codexArgs(home);
-   await probe(['login','status']);
+   const [features]=await Promise.all([probe(['features','list']),probe(['login','status'],true)]);
+   args=await codexArgs(home,features);
   }else args=await agyArgs(env);
   signal.throwIfAborted();
   return {binary,env,cwd,signal,args,probe,binding:JSON.stringify([binary,home,env.HOME,env.CODEX_HOME,args])};

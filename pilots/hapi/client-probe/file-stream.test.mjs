@@ -34,3 +34,10 @@ test('file kinds and highlight languages come from the name',()=>{
  assert.equal(mediaType('x.html'),null);
  assert.deepEqual(['a.mjs','Dockerfile','b.swift','c.unknownext','README'].map(highlightLanguage),['javascript','dockerfile','swift','unknownext','plaintext']);
 });
+test('links handed to remote devices can be withdrawn without breaking this Mac',async t=>{
+ const dir=await realpath(await mkdtemp(join(tmpdir(),'stream-')));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const file=join(dir,'a.png');await writeFile(file,'x');
+ const links=createFileLinks(),get=await serve(t,links),mine=await links.issue(file),theirs=await links.issue(file,true);
+ links.dropRemote();
+ assert.equal((await get(mine)).status,200);assert.equal((await get(theirs)).status,404);
+});

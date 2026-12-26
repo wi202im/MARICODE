@@ -57,3 +57,16 @@ test('revoking from the server Mac or forgetting on logout ends the device',asyn
  await logins.forget(b.id,b.secret);assert.deepEqual(await logins.list(),[]);
  await assert.rejects(logins.register('x'.repeat(200),jwt()),/name/i);
 });
+
+test('revoking ends every unexpired token of a device, however often it refreshed',async t=>{
+ const {dir,logins,jwt,tick}=await fixture(t);
+ const first=jwt();let device=await logins.register('iPhone · Safari',first);const tokens=[first];
+ for(let i=0;i<5;i++){tick(1000);const next=await logins.refresh(device.id,device.secret);tokens.push(next.token);device=next.device;}
+ assert.equal(await logins.device(first),device.id);assert.equal(await logins.device(tokens.at(-1)),device.id);assert.equal(await logins.device(jwt()),null);
+ await logins.revoke(device.id);
+ for(const token of tokens)assert.equal(await logins.revoked(token),true);
+ assert.equal(await logins.device(first),null);
+ // Expired tokens are not kept.
+ let other=await logins.register('Android · Chrome',jwt());tick(5*3600*1000);await logins.refresh(other.id,other.secret);
+ assert.equal(JSON.parse(await readFile(join(dir,'devices.json'),'utf8')).devices[other.id].tokens.length,1);
+});

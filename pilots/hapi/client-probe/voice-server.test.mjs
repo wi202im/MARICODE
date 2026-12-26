@@ -8,7 +8,7 @@ import {createServer} from './server.mjs';
 import {createEnvironment} from './environment.mjs';
 import {createVoiceUpdates} from './voice-updates.mjs';
 
-async function fixture(t,{remoteEnabled=true,idleMs,voiceUpdates=createVoiceUpdates()}={}){
+async function fixture(t,{remoteEnabled=true,idleMs,voiceUpdates=createVoiceUpdates(),deviceLogins}={}){
  const dir=await mkdtemp(join(tmpdir(),'voice-server-'));
  const environmentPath=join(dir,'env.json');
  await createEnvironment(environmentPath).save({revision:0,roles:{local:true,server:remoteEnabled,remote:false}});
@@ -31,7 +31,7 @@ async function fixture(t,{remoteEnabled=true,idleMs,voiceUpdates=createVoiceUpda
   }
  });
  const app=createServer({environmentPath,origins,upstream:'http://127.0.0.1:'+hub.address().port,
-   voiceUpdates,voiceFactory,voiceIdleMs:idleMs});
+   voiceUpdates,voiceFactory,voiceIdleMs:idleMs,deviceLogins});
  t.after(async()=>{
   for(const server of [app,hub]){server.closeAllConnections();server.close();}
   await rm(dir,{recursive:true,force:true});
@@ -143,6 +143,23 @@ test('inactivity discards the conversation without disabling dictation or keepin
  assert.equal(state.closed,1);assert.equal(state.calls.length,0);
  assert.equal((await send('turn',cmd(p))).status,409);
  const next=await open();assert.notEqual(p.panel,next.panel);
+});
+test('using buttons keeps the conversation open; watching alone does not',async t=>{
+ const {open,setup,send,state,remote}=await fixture(t,{idleMs:400});
+ await setup();const p=await open();
+ for(let i=0;i<5;i++){await new Promise(r=>setTimeout(r,150));assert.equal((await send('touch',p)).status,200);}
+ assert.equal(state.closed,0);assert.equal(state.calls.length,0,'no command is spent');
+ assert.equal((await send('touch',p,remote)).status,409);assert.equal((await send('touch',{...p,extra:1})).status,400);
+ assert.equal((await (await send('watch',p)).json()).reason,'expired');assert.equal(state.closed,1);
+});
+test('a device that refreshed its login keeps its open conversation; another device never gets it',async t=>{
+ const owners={one:'phone',two:'phone'};
+ const {open,setup,send,cmd,remote,local}=await fixture(t,{deviceLogins:{device:async token=>owners[token]??null,revoked:async()=>false}});
+ await setup();const p=await open(remote),refreshed={Authorization:'Bearer two'};
+ assert.equal((await send('turn',cmd(p),remote,refreshed)).status,200);
+ assert.equal((await send('turn',cmd(p),local,refreshed)).status,409);
+ owners.two='tablet';assert.equal((await send('turn',cmd(p),remote,refreshed)).status,409);
+ assert.equal((await send('turn',cmd(p),remote)).status,200);
 });
 test('switch or disable cancels work and preparation, stale completion never executes',async t=>{
  const {state,open,setup,send,cmd,config}=await fixture(t);

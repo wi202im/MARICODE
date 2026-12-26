@@ -58,10 +58,16 @@ export function allowedRoute(method,url,sessionId) {
   if(p!==base+'/messages/queued-state'&&/^\/messages\/[A-Za-z0-9_-]{1,80}(\/steer)?$/.test(p.slice(base.length))&&p.startsWith(base+'/messages/')&&!url.search)return p.endsWith('/steer')?method==='POST':method==='DELETE';
   return method==='POST'&&['/messages','/messages/queued-state','/resume','/archive','/upload','/fork','/abort'].some(x=>p===base+x);
 }
+// Text of a small request. Answers 413 itself and returns null when it is over the byte limit.
+async function readBody(req,res,limit){
+  const parts=[];let length=0;
+  for await(const part of req){length+=part.length;if(length>limit){res.writeHead(413).end();return null;}parts.push(part);}
+  return Buffer.concat(parts).toString();
+}
 export function createServer({cleanStart=false,appReset=null,pairing,deviceLogins,desktopAccess,upstream,sessionId,sessions=[{id:sessionId,label:"Codex 시험"}],origins=[],voiceUpdates,voiceFactory,voiceIdleMs,handoffTarget,taskTarget,accountConfig,accountCandidates={},environmentPath,runnerConfig,runnerService=runnerConfig?createRunnerSetup(runnerConfig):null,registrationService=accountConfig?createAccountRegistration(accountConfig,accountCandidates):null,accountsService=accountConfig?createAccounts(accountConfig):null,usageService=accountConfig?createUsageLimits(accountConfig):null,setupKey=randomBytes(32).toString('hex')}) {
   if(runnerConfig&&(runnerConfig.accountConfig!==accountConfig||new URL(runnerConfig.hubUrl).origin!==new URL(upstream).origin))throw Error('Runner must use the displayed account configuration and Hub');
   if(runnerConfig&&(handoffTarget||taskTarget))throw Error('Runner workspace cannot use a different fixed task target');
-  const voice=createVoiceService(voiceUpdates??createVoiceUpdates({cache:environmentPath&&join(dirname(environmentPath),'voice-v2.json')}),accountConfig,voiceFactory,voiceIdleMs);
+  const voice=createVoiceService(voiceUpdates??createVoiceUpdates({cache:environmentPath&&join(dirname(environmentPath),'voice-v2.json')}),accountConfig,voiceFactory,voiceIdleMs,async token=>deviceLogins?.device(token)??null);
   // Only the bundled panel runs next to the native Mac bridge.
   const desktopVoice=createVoiceUpdates();
   const environment=environmentPath?createEnvironment(environmentPath):null;
@@ -69,6 +75,8 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
   // /setup#setup=<key>, so another local account or process cannot obtain it from this port.
   if(typeof setupKey!=='string'||!/^[a-f0-9]{64}$/.test(setupKey))throw Error('Invalid setup key');
   const setupNonce=setupKey,remoteStreams=new Set();
+  // Everything already open or handed out to other devices. Devices still allowed reconnect by themselves.
+  const endRemoteAccess=()=>{for(const stream of remoteStreams)stream.destroy();remoteStreams.clear();fileLinks.dropRemote();};
   // Keep only the latest 100 confirmed responses. A compact key remains for the
   // server lifetime so eviction or a lost receipt can never repeat a Hub write.
   const seenUploads=new Set(),uploads=new Map(),fileLinks=createFileLinks();
@@ -79,7 +87,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
   const taskConfig=taskTarget??handoffTarget;
   const tasks=taskTarget?createTasks(taskTarget):trialTasks;
   const projectHandoffs=taskTarget?createHandoffs({...taskTarget,directory:taskTarget.directory+'/handoffs'}):null;
-  const assets=new Map([['/manifest.webmanifest','manifest.webmanifest'],['/icon-192.png','icon-192.png'],['/icon-512.png','icon-512.png'],['/install','install.html'],['/install.mjs','install.mjs'],['/','index.html'],['/workspace','workspace/index.html'],['/workspace/','workspace/index.html'],['/workspace/style.css','workspace/style.css'],['/workspace/chat.css','workspace/chat.css'],['/workspace/vscode.css','workspace/vscode.css'],['/workspace.mjs','workspace.mjs'],['/engines.mjs','engines.mjs'],['/git-status.mjs','git-status.mjs'],['/workspace-entry.mjs','workspace-entry.mjs'],['/panel-layout.mjs','panel-layout.mjs'],['/design','design/index.html'],['/design/','design/index.html'],['/design/style.css','design/style.css'],['/design/app.js','design/app.js'],['/questions.mjs','questions.mjs'],['/question-form.mjs','question-form.mjs'],['/chat-render.mjs','chat-render.mjs'],['/chat-presentation.mjs','chat-presentation.mjs'],['/settings.mjs','settings.mjs'],['/git-review.mjs','git-review.mjs'],['/composer-commands.mjs','composer-commands.mjs'],['/cli-profile-ui.mjs','cli-profile-ui.mjs'],['/command-support.mjs','command-support.mjs'],['/turn-alerts.mjs','turn-alerts.mjs'],['/branch-pin-ui.mjs','branch-pin-ui.mjs'],['/branch-rules.mjs','branch-rules.mjs'],['/file-kinds.mjs','file-kinds.mjs'],['/file-viewer.mjs','file-viewer.mjs'],['/file-tree.mjs','file-tree.mjs'],['/file-mentions.mjs','file-mentions.mjs'],['/vendor/markdown-it.mjs','vendor/markdown-it.mjs'],['/vendor/highlight.mjs','vendor/highlight.mjs'],['/vendor/hljs-github-dark.css','vendor/hljs-github-dark.css'],['/icons.mjs','icons.mjs'],['/vendor/codicons/codicon.css','vendor/codicons/codicon.css'],['/vendor/vscode-elements/bundled.js','vendor/vscode-elements/bundled.js'],['/palette.mjs','palette.mjs'],['/attachments.mjs','attachments.mjs'],['/usage-limits.mjs','usage-limits.mjs'],['/theme.mjs','theme.mjs'],['/notice.mjs','notice.mjs'],['/usage-panel.mjs','usage-panel.mjs'],['/code-editor.mjs','code-editor.mjs'],['/editor-languages.mjs','editor-languages.mjs'],['/attachment-composer.mjs','attachment-composer.mjs'],['/app.mjs','app.mjs'],['/composer-input.mjs','composer-input.mjs'],['/voice-input.mjs','voice-input.mjs'],['/claude-import-ui.mjs','claude-import-ui.mjs'],['/markdown.mjs','markdown.mjs'],['/device-login.mjs','device-login.mjs'],['/core.mjs','core.mjs'],['/quit-flow.mjs','quit-flow.mjs'],['/reconnect.mjs','reconnect.mjs'],['/workflow.mjs','workflow.mjs'],['/history.mjs','history.mjs'],['/style.css','style.css']]);
+  const assets=new Map([['/manifest.webmanifest','manifest.webmanifest'],['/icon-192.png','icon-192.png'],['/icon-512.png','icon-512.png'],['/install','install.html'],['/install.mjs','install.mjs'],['/','index.html'],['/workspace','workspace/index.html'],['/workspace/','workspace/index.html'],['/workspace/style.css','workspace/style.css'],['/workspace/chat.css','workspace/chat.css'],['/workspace/vscode.css','workspace/vscode.css'],['/workspace.mjs','workspace.mjs'],['/engines.mjs','engines.mjs'],['/git-status.mjs','git-status.mjs'],['/workspace-entry.mjs','workspace-entry.mjs'],['/panel-layout.mjs','panel-layout.mjs'],['/questions.mjs','questions.mjs'],['/question-form.mjs','question-form.mjs'],['/chat-render.mjs','chat-render.mjs'],['/chat-presentation.mjs','chat-presentation.mjs'],['/settings.mjs','settings.mjs'],['/git-review.mjs','git-review.mjs'],['/composer-commands.mjs','composer-commands.mjs'],['/cli-profile-ui.mjs','cli-profile-ui.mjs'],['/command-support.mjs','command-support.mjs'],['/turn-alerts.mjs','turn-alerts.mjs'],['/branch-pin-ui.mjs','branch-pin-ui.mjs'],['/branch-rules.mjs','branch-rules.mjs'],['/file-kinds.mjs','file-kinds.mjs'],['/file-viewer.mjs','file-viewer.mjs'],['/file-tree.mjs','file-tree.mjs'],['/file-mentions.mjs','file-mentions.mjs'],['/vendor/markdown-it.mjs','vendor/markdown-it.mjs'],['/vendor/highlight.mjs','vendor/highlight.mjs'],['/vendor/hljs-github-dark.css','vendor/hljs-github-dark.css'],['/icons.mjs','icons.mjs'],['/vendor/codicons/codicon.css','vendor/codicons/codicon.css'],['/vendor/vscode-elements/bundled.js','vendor/vscode-elements/bundled.js'],['/palette.mjs','palette.mjs'],['/attachments.mjs','attachments.mjs'],['/usage-limits.mjs','usage-limits.mjs'],['/theme.mjs','theme.mjs'],['/notice.mjs','notice.mjs'],['/usage-panel.mjs','usage-panel.mjs'],['/code-editor.mjs','code-editor.mjs'],['/editor-languages.mjs','editor-languages.mjs'],['/attachment-composer.mjs','attachment-composer.mjs'],['/app.mjs','app.mjs'],['/composer-input.mjs','composer-input.mjs'],['/voice-input.mjs','voice-input.mjs'],['/claude-import-ui.mjs','claude-import-ui.mjs'],['/markdown.mjs','markdown.mjs'],['/device-login.mjs','device-login.mjs'],['/core.mjs','core.mjs'],['/quit-flow.mjs','quit-flow.mjs'],['/reconnect.mjs','reconnect.mjs'],['/workflow.mjs','workflow.mjs'],['/history.mjs','history.mjs'],['/style.css','style.css']]);
   const server=http.createServer(async(req,res)=>{
     const host=req.headers.host;
     const allowedOrigins=new Set(origins);
@@ -105,7 +113,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
       const ownHost=`127.0.0.1:${server.address().port}`;
       const local=req.headers.host===ownHost&&['127.0.0.1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)&&!req.headers.forwarded&&!Object.keys(req.headers).some(k=>k.startsWith('x-forwarded-')||k.startsWith('tailscale-'));
       if(!desktopAccess||!environment||!local||u.search||req.method!=='POST'||req.headers.origin!=='null'||req.headers['content-type']!=='application/x-www-form-urlencoded'||req.headers['sec-fetch-mode']!=='navigate'||req.headers['sec-fetch-dest']!=='document'||!canUseMachine(await environment.read(),true)){res.writeHead(403).end();return;}
-      let body='';for await(const part of req){body+=part;if(body.length>128){res.writeHead(413).end();return;}}
+      const body=await readBody(req,res,128);if(body===null)return;
       const form=new URLSearchParams(body);if([...form.keys()].length!==1||!/^code=[a-f0-9]{64}$/.test(body)){res.writeHead(400).end();return;}
       try{
         const issued=await desktopAccess.exchange(form.get('code'));
@@ -144,7 +152,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
           try{
             if(req.method==='POST'){
               if(req.headers.origin!==`http://${host}`){res.writeHead(403).end();return;}
-              let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>128){res.writeHead(413).end();return;}}
+              const body=await readBody(req,res,128);if(body===null)return;
               const input=JSON.parse(body);
               if(!input||Object.keys(input).join(',')!=='action'||!['prepare','start','stop','reprepare'].includes(input.action)){res.writeHead(400).end();return;}
               await runnerService[input.action]();
@@ -158,7 +166,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
           try{
             if(req.method==='GET'){res.setHeader('Content-Type','application/json');res.end(JSON.stringify(await registrationService.list()));return;}
             if(req.method!=='POST'||req.headers.origin!==`http://${host}`){res.writeHead(405).end();return;}
-            req.setEncoding('utf8');let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096){res.writeHead(413).end();return;}}
+            const body=await readBody(req,res,4096);if(body===null)return;
             const result=await registrationService.register(JSON.parse(body));res.setHeader('Content-Type','application/json');res.end(JSON.stringify(result));
           }catch{res.writeHead(409,{'Content-Type':'application/json'}).end(JSON.stringify({error:'등록 결과를 확정하지 못했습니다. 목록을 다시 확인하세요.'}));}return;
         }
@@ -171,7 +179,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
           }
           const match=/^\/api\/environment\/accounts\/(claude|codex)\/login$/.exec(u.pathname);
           if(req.method==='POST'&&match&&req.headers.origin===`http://${host}`){
-            let body='';for await(const chunk of req){body+=chunk;if(body.length>128){res.writeHead(413).end();return;}}
+            const body=await readBody(req,res,128);if(body===null)return;
             const input=JSON.parse(body);if(!input||Array.isArray(input)||typeof input!=='object'||Object.keys(input).length){res.writeHead(400).end();return;}
             const before=await accountsService.status(match[1]);
             if(before.state!=='signed-out'||before.loginPending){res.writeHead(409).end();return;}
@@ -189,7 +197,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
         if(u.pathname==='/api/environment/reset'&&appReset){
           // Local settings only: the reset itself runs on the next app start, before Hub/Runner.
           if(!local||u.search||req.method!=='POST'||req.headers['x-setup-nonce']!==setupNonce||req.headers.origin!==`http://${host}`){res.writeHead(403).end();return;}
-          let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>256){res.writeHead(413).end();return;}}
+          const body=await readBody(req,res,256);if(body===null)return;
           let input;try{input=JSON.parse(body);}catch{res.writeHead(400).end();return;}
           if(input?.cancel===true)await appReset.cancel();else if(input?.confirm==='초기화')await appReset.request();else{res.writeHead(400).end();return;}
           res.setHeader('Content-Type','application/json');res.end(JSON.stringify({resetRequested:await appReset.requested()}));return;
@@ -203,13 +211,12 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
           if(u.pathname==='/api/environment'){
             if(req.method==='POST'){
               if(req.headers['x-setup-nonce']!==setupNonce||req.headers.origin!==`http://${host}`){res.writeHead(403).end();return;}
-              req.setEncoding('utf8');let body='';for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>2048){res.writeHead(413).end();return;}}
+              const body=await readBody(req,res,2048);if(body===null)return;
               try{
                 const before=await environment.read();
                 const after=await environment.save(JSON.parse(body));
                 if(before.roles.server&&!after.roles.server)voice.disable();
-                for(const stream of remoteStreams)stream.destroy();
-                remoteStreams.clear();
+                endRemoteAccess();
               }
               catch{res.writeHead(409,{'Content-Type':'application/json'}).end(JSON.stringify({error:'설정을 저장하지 못했습니다. 현재 설정을 다시 조회하세요.'}));return;}
             }else if(req.method!=='GET'){res.writeHead(405).end();return;}
@@ -232,7 +239,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
       // A device revoked at this server loses its current token here too, before HAPI's own 4-hour expiry.
       if(deviceLogins&&req.headers.authorization?.startsWith('Bearer ')&&await deviceLogins.revoked(req.headers.authorization.slice(7))){res.writeHead(401).end();return;}
       const localImport=isLocal&&host===`127.0.0.1:${server.address().port}`&&['127.0.0.1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)&&!req.headers.forwarded&&!Object.keys(req.headers).some(k=>k.startsWith('x-forwarded-')||k.startsWith('tailscale-'));
-      if(['/api/voice/module','/api/voice/close','/api/voice/watch','/api/voice/turn','/voice-control.mjs','/voice-control.css'].includes(u.pathname)){
+      if(['/api/voice/module','/api/voice/close','/api/voice/watch','/api/voice/touch','/api/voice/turn','/voice-control.mjs','/voice-control.css'].includes(u.pathname)){
         const sameOrigin=localImport?req.headers.origin==='http://'+host:origins.includes(req.headers.origin);
         if(!environment||req.method==='POST'&&!sameOrigin){
           res.writeHead(403).end();return;
@@ -256,14 +263,14 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
         // Only the server Mac's own signed-in app may show or cancel a code.
         if(!localImport||u.search||!['GET','POST'].includes(req.method)){res.writeHead(403).end();return;}
         try{const check=await fetch(new URL('/api/sessions',target),{headers:{authorization:req.headers.authorization??''},redirect:'error',signal:AbortSignal.timeout(5000)});if(!check.ok){res.writeHead(check.status===401?401:403).end();return;}}catch{res.writeHead(503).end();return;}
-        let action='status';if(req.method==='POST'){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>256){res.writeHead(413).end();return;}}try{action=JSON.parse(raw).action;}catch{res.writeHead(400).end();return;}}
+        let action='status';if(req.method==='POST'){const raw=await readBody(req,res,256);if(raw===null)return;try{action=JSON.parse(raw).action;}catch{res.writeHead(400).end();return;}}
         const result=action==='issue'?pairing.issue():action==='cancel'?(pairing.cancel(),{active:false}):action==='status'?pairing.status:null;
         if(!result){res.writeHead(400).end();return;}
         res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify(result));return;
       }
       if(pairing&&u.pathname==='/api/pair'){
         if(req.method!=='POST'||u.search){res.writeHead(405).end();return;}
-        let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>256){res.writeHead(413).end();return;}}
+        const raw=await readBody(req,res,256);if(raw===null)return;
         // Staying signed in registers this device for refresh; the name is checked before the one-time code is spent.
         let input;try{input=JSON.parse(raw);if(input.device!==undefined&&(!deviceLogins||typeof input.device!=='string'||!input.device.trim()||input.device.length>60||/[\u0000-\u001f]/.test(input.device)))throw Error();}catch{res.writeHead(400).end();return;}
         try{const token=await pairing.redeem(input.code);if(typeof token!=='string'||!token)throw Error('Login unavailable');const device=input.device===undefined?undefined:await deviceLogins.register(input.device,token);res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify({token,...(device?{device}:{})}));}
@@ -272,24 +279,24 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
       }
       if(deviceLogins&&u.pathname==='/api/device-refresh'){
         if(req.method!=='POST'||u.search){res.writeHead(405).end();return;}
-        let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>512){res.writeHead(413).end();return;}}
+        const raw=await readBody(req,res,512);if(raw===null)return;
         let input;try{input=JSON.parse(raw);if(typeof input.id!=='string'||input.id.length>64||typeof input.secret!=='string'||input.secret.length>128||![undefined,'forget'].includes(input.action))throw Error();}catch{res.writeHead(400).end();return;}
         try{const out=input.action==='forget'?(await deviceLogins.forget(input.id,input.secret),{forgotten:true}):await deviceLogins.refresh(input.id,input.secret);res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify(out));}
-        catch(error){const status=[401,409].includes(error.status)?error.status:503;res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:status!==503,error:status===503?'로그인을 갱신하지 못했습니다. 서버 Mac의 상태를 확인하세요.':error.message}));}
+        catch(error){if(error.revoked)endRemoteAccess();const status=[401,409].includes(error.status)?error.status:503;res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:status!==503,error:status===503?'로그인을 갱신하지 못했습니다. 서버 Mac의 상태를 확인하세요.':error.message}));}
         return;
       }
       if(deviceLogins&&u.pathname==='/api/devices'){
         // Like the pairing code: only the server Mac's own signed-in app may list or revoke devices.
         if(!localImport||u.search||!['GET','POST'].includes(req.method)){res.writeHead(403).end();return;}
         try{const check=await fetch(new URL('/api/sessions',target),{headers:{authorization:req.headers.authorization??''},redirect:'error',signal:AbortSignal.timeout(5000)});if(!check.ok){res.writeHead(check.status===401?401:403).end();return;}}catch{res.writeHead(503).end();return;}
-        if(req.method==='POST'){let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>256){res.writeHead(413).end();return;}}
+        if(req.method==='POST'){const raw=await readBody(req,res,256);if(raw===null)return;
          let input;try{input=JSON.parse(raw);if(input.action!=='revoke'||typeof input.id!=='string'||input.id.length>64)throw Error();}catch{res.writeHead(400).end();return;}
-         await deviceLogins.revoke(input.id);}
+         await deviceLogins.revoke(input.id);endRemoteAccess();}
         res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify({devices:await deviceLogins.list()}));return;
       }
       if(u.pathname==='/api/conversations/prepare'){
         if(req.method!=='POST'||u.search||!runnerService?.generalChat){res.writeHead(405).end();return;}
-        let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>128){res.writeHead(413).end();return;}}
+        const raw=await readBody(req,res,128);if(raw===null)return;
         if(raw.trim()!=='{}'){res.writeHead(400).end();return;}
         try{const result=await runnerService.generalChat(req.headers.authorization);res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(result));}
         catch(error){res.writeHead([401,403].includes(error.status)?error.status:409,{'Content-Type':'application/json'}).end(JSON.stringify({error:'일반 대화 공간을 준비하지 못했습니다. 연결과 파일 접근 권한을 확인하세요.'}));}return;
@@ -298,7 +305,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
       if(u.pathname==='/api/session-terminal'){
         if(!localImport||u.search||!['GET','POST'].includes(req.method)||!runnerService?.openSessionTerminal){res.writeHead(403).end();return;}
         try{
-          req.setEncoding('utf8');let raw='';if(req.method==='POST')for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>1024){res.writeHead(413).end();return;}}
+          const raw=req.method==='POST'?await readBody(req,res,1024):'';if(raw===null)return;
           const result=req.method==='GET'?await runnerService.sessionTerminalStatus(req.headers.authorization):await runnerService.openSessionTerminal(req.headers.authorization,JSON.parse(raw));
           res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify(result));
         }catch(error){res.writeHead([401,403].includes(error.status)?error.status:409,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:error.rejected===true,error:error.rejected?error.message:'터미널 실행 상태를 확인하지 못했습니다. 터미널 창을 먼저 확인하세요. 자동으로 다시 열지 않습니다.'}));}
@@ -308,7 +315,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
         // Adding or switching accounts restarts this computer's Runner; only the local app may do it.
         if(u.search||!['GET','POST'].includes(req.method)||req.method==='POST'&&!localImport){res.writeHead(403).end();return;}
         try{
-          req.setEncoding('utf8');let raw='';if(req.method==='POST')for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>4096){res.writeHead(413).end();return;}}
+          const raw=req.method==='POST'?await readBody(req,res,4096):'';if(raw===null)return;
           const result=req.method==='GET'?await runnerService.accountProfiles(req.headers.authorization):await runnerService.accountProfile(req.headers.authorization,JSON.parse(raw));
           res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify(result));
         }catch(error){res.writeHead([401,403].includes(error.status)?error.status:409,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:error.rejected===true,error:error.rejected?(error.userMessage??error.message):'계정 전환 결과를 확인하지 못했습니다. AI 계정 상태를 다시 확인하세요.'}));}
@@ -320,7 +327,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
         if(!localImport||!importer){res.writeHead(403).end();return;}
         if(req.method!=='POST'||u.search){res.writeHead(405).end();return;}
         try{
-          req.setEncoding('utf8');let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>8192){res.writeHead(413).end();return;}}
+          const raw=await readBody(req,res,8192);if(raw===null)return;
           const result=await importer.call(runnerService,req.headers.authorization,JSON.parse(raw),u.pathname.endsWith('/list')?'list':u.pathname.endsWith('/check')?'check':'import');
           res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(result));
         }catch(error){res.writeHead([401,403].includes(error.status)?error.status:409,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:error.rejected===true,reason:error.reason,error:error.userMessage??'가져오기 결과를 확인하지 못했습니다. 원본은 변경하지 않았습니다. 결과 확인 후 폴더·기록 변경 여부와 실행기 상태를 확인하세요.'}));}return;
@@ -346,7 +353,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
         try{let result;
           if(req.method==='GET')result=await runnerService.navigation(req.headers.authorization);
           else if(req.method==='POST'){
-            req.setEncoding('utf8');let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>2048){res.writeHead(413).end();return;}}
+            const raw=await readBody(req,res,2048);if(raw===null)return;
             result=await runnerService.manage(req.headers.authorization,JSON.parse(raw));
           }else{res.writeHead(405).end();return;}
           res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(result));
@@ -355,7 +362,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
       if(runnerWorkspace&&runnerService.branches&&['/api/branches','/api/branch-pin','/api/branch-remote','/api/branch-pull'].includes(u.pathname)){
         try{let result;
           if(req.method==='GET'&&['/api/branches','/api/branch-remote'].includes(u.pathname)){const id=u.searchParams.get('session');if([...u.searchParams.keys()].some(k=>k!=='session')||!/^[a-f0-9-]{36}$/.test(id??'')){res.writeHead(400).end();return;}result=await (u.pathname==='/api/branches'?runnerService.branches(req.headers.authorization,id):runnerService.branchRemote(req.headers.authorization,id));}
-          else if(req.method==='POST'&&['/api/branch-pin','/api/branch-pull'].includes(u.pathname)&&!u.search){req.setEncoding('utf8');let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>4096){res.writeHead(413).end();return;}}result=await (u.pathname==='/api/branch-pin'?runnerService.branchPin:runnerService.branchPull)(req.headers.authorization,JSON.parse(raw));}
+          else if(req.method==='POST'&&['/api/branch-pin','/api/branch-pull'].includes(u.pathname)&&!u.search){const raw=await readBody(req,res,4096);if(raw===null)return;result=await (u.pathname==='/api/branch-pin'?runnerService.branchPin:runnerService.branchPull)(req.headers.authorization,JSON.parse(raw));}
           else{res.writeHead(405).end();return;}
           res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify(result));
         }catch(error){res.writeHead([401,403].includes(error.status)?error.status:409,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:true,error:error.message}));}return;
@@ -372,7 +379,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
           if(req.method==='GET'&&u.pathname==='/api/projects'){
             if(runnerService.projects)result={projects:await runnerService.projects(req.headers.authorization)};else{const t=await runnerService.target(req.headers.authorization);result={projects:[{key:'',label:t.project}]};}
           }else if(req.method==='POST'&&u.pathname!=='/api/projects'){
-            req.setEncoding('utf8');let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>2048){res.writeHead(413).end();return;}}
+            const raw=await readBody(req,res,2048);if(raw===null)return;
             if(!u.pathname.endsWith('/check')&&runnerService.ready){
               // No spawn record exists at this point. Authentication and AI setup precede mutation.
               await runnerService.projects(req.headers.authorization);
@@ -665,7 +672,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
            catch{res.writeHead(403,{'Content-Type':'application/json'}).end(JSON.stringify({error:'링크 대상이 없거나 접근할 수 없는 경로입니다.'}));return;}}}
         if(u.pathname.endsWith('/file-link')){
           // The Runner of this file route is this Mac, so the checked path is read from this disk.
-          try{const url=await fileLinks.issue(join(linked??await realpath(m.path),u.searchParams.get('path')));res.setHeader('Content-Type','application/json');res.end(JSON.stringify({url}));}
+          try{const url=await fileLinks.issue(join(linked??await realpath(m.path),u.searchParams.get('path')),!localImport);res.setHeader('Content-Type','application/json');res.end(JSON.stringify({url}));}
           catch(error){res.writeHead(error.status===415?415:403,{'Content-Type':'application/json'}).end(JSON.stringify({error:error.status===415?'이 형식은 바로 재생할 수 없습니다.':'파일을 열 수 없습니다.'}));}
           return;
         }

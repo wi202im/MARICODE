@@ -46,6 +46,8 @@ async function runnerHasActive(config){
  return data.sessions.some(s=>s.active&&s.metadata?.machineId===id);
 }
 function processAlive(pid){try{process.kill(pid,0);return true;}catch(e){return e.code!=='ESRCH';}}
+// The session list carries only a count; the requests themselves are in the session detail.
+const awaiting=s=>s.pendingRequestsCount>0||Object.keys(s.agentState?.requests??{}).length>0;
 export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRunner,connection=runnerConnected,hasActive=runnerHasActive,sessionTerminal=null,now=Date.now,alive=processAlive}={}){
  const url=new URL(config.hubUrl);
  if(url.protocol!=='http:'||url.hostname!=='127.0.0.1'||url.username||url.password||url.pathname!=='/'||url.search||url.hash)throw Error('Local Hub required');
@@ -412,7 +414,7 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
     const repos=input.repos.map(name=>now.repos.find(r=>r.repo===name&&r.current&&now.pin?.repos[name]));
     if(repos.some(r=>!r))throw Error('고정한 저장소만 당겨올 수 있습니다.');
     const data=await authorize(authorization);
-    if(data.sessions.some(x=>x.metadata?.path===s.project&&(x.thinking||Object.keys(x.agentState?.requests??{}).length)))throw Error('이 폴더에서 AI가 작업 중입니다. 작업이 끝난 뒤 다시 시도하세요.');
+    if(data.sessions.some(x=>x.metadata?.path===s.project&&(x.thinking||awaiting(x))))throw Error('이 폴더에서 AI가 작업 중입니다. 작업이 끝난 뒤 다시 시도하세요.');
     const out=[];for(const r of repos)out.push({repo:r.repo,...await pullFastForward(r.repo==='.'?s.project:join(s.project,r.repo))});
     return out;
    }finally{pulling.delete(input.id);}
@@ -466,7 +468,7 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
      affected=data.sessions.filter(s=>targets.some(r=>r.path===s.metadata?.path));
     }
     if(input.action==='remove'){
-     if(affected.some(s=>s.active||s.thinking||Object.keys(s.agentState?.requests??{}).length))throw Error('실행 중인 세션을 먼저 종료하세요. 대화 기록은 유지됩니다.');
+     if(affected.some(s=>s.active||s.thinking||awaiting(s)))throw Error('실행 중인 세션을 먼저 종료하세요. 대화 기록은 유지됩니다.');
      if(await unresolvedTasks())throw Error('미확인 세션 생성 결과를 먼저 확인하세요.');
      let records=[];try{records=await readdir(shared+'.workspace-plans');}catch(e){if(e.code!=='ENOENT')throw e;}
      for(const name of records.filter(f=>/^[a-f0-9-]{36}\.json$/.test(f)))if(JSON.parse(await readFile(join(shared+'.workspace-plans',name),'utf8')).state!=='ready')throw Error('미확인 작업공간 준비 결과를 먼저 확인하세요.');
@@ -475,7 +477,7 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
      // App record only: the Hub session and its messages. The CLI's own transcript file is untouched.
      if(input.kind!=='session')throw Error('세션만 영구 삭제할 수 있습니다.');
      if(!insideRemoved&&!(await registry.navigation()).sessions[input.id]?.removed)throw Error('목록에서 제거한 세션만 기록을 삭제할 수 있습니다.');
-     if(affected.some(s=>s.active||s.thinking||Object.keys(s.agentState?.requests??{}).length))throw Error('실행 중인 세션은 삭제할 수 없습니다.');
+     if(affected.some(s=>s.active||s.thinking||awaiting(s)))throw Error('실행 중인 세션은 삭제할 수 없습니다.');
      const r=await fetch(c.hubUrl+'/api/sessions/'+encodeURIComponent(input.id),{method:'DELETE',headers:{authorization},redirect:'error',signal:AbortSignal.timeout(15000)});
      if(!r.ok)throw Error('삭제 결과를 확인하지 못했습니다. 목록을 새로고침해 결과부터 확인하세요.');
     }
