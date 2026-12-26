@@ -2,9 +2,9 @@
 
 A Mac workspace for Claude, Codex and Gemini (Antigravity) coding sessions, with a remote web client.
 
-**Maricode 1.4.6** [Download the Apple Silicon Mac DMG](https://github.com/wi202im/MARICODE/releases/download/v1.4.6/MARICODE-1.4.6-arm64.dmg) or see the [release notes, sources and checksums](https://github.com/wi202im/MARICODE/releases/tag/v1.4.6). HAPI 0.37.2 and Node are included.
+**Maricode 1.4.7** [Download the Apple Silicon Mac DMG](https://github.com/wi202im/MARICODE/releases/download/v1.4.7/MARICODE-1.4.7-arm64.dmg) or see the [release notes, sources and checksums](https://github.com/wi202im/MARICODE/releases/tag/v1.4.7). HAPI 0.37.2 and Node are included.
 
-**1.4.6 update** Improves recovery when the live connection drops, fixes ending a session from another conversation, and speeds up updates in long conversations. Finish active work and quit the previous app before replacing it.
+**1.4.7 update** Adds an optional AI conversation window on Mac and the remote web app. Speak or type to find sessions, check recent replies, open files and changes, or prepare a draft. Use a connected ChatGPT (Codex) or Google Gemini (Antigravity) subscription. Sending messages and granting approvals remain manual. Finish active work and quit the previous app before replacing it.
 
 
 App, menu and Dock names use **Maricode**; the native title bar displays the installed version. HAPI corresponding source is provided as a separate release attachment, with licenses and notices retained inside the app.
@@ -53,6 +53,8 @@ Building the native app also requires Xcode Command Line Tools and the pinned HA
 
 ## Verification and limitations
 
+- Voice commands use subscription quota. The Mac transcribes Korean on device. A remote browser may send audio to its speech service. The regular microphone only enters a draft. Remote servers check for signed conversation module updates on GitHub.
+- Version 1.4.6 improved connection recovery and long conversations.
 - Version 1.4.5 covers long-running uploads and manual retries. Version 1.4.4 adds automated and simulated mobile browser checks for multi-file attachments. Version 1.4.3 adds automated, synthetic UI and live isolated Antigravity ACP checks for mid-turn steer and stop-and-send. Version 1.4.2 adds automated and synthetic UI checks for these changes, plus real Antigravity settings changes and real-data recovery on the release Mac. Version 1.4.1 adds an automated check and an isolated start of the included HAPI 0.37.2 with an empty Hub identity file. Version 1.4.0 was tested with a signed bundle in an isolated app profile. Gemini session creation, replies and subscription quotas were exercised with the official Antigravity CLI. UI checks used headless Chrome at desktop and mobile widths; see the release notes for verification limits.
 - CLI-only commands open the same HAPI session in an official terminal UI. The previous MCP/plugin/account/diagnostic command cards have been removed. Actual terminal handoff and return still need live verification.
 - No Intel Mac build or App Store release. The app downloads a verified DMG; replacing the installed app is manual and preserves the external data directory.
