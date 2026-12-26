@@ -44,6 +44,16 @@ export const scenarios=[
     await ui.click('#voice-control form button');
     if(globalThis.uxVoice.provider!=='agy'||!await ui.evaluate("document.querySelector('.vc-turn:last-child .vc-response').textContent.includes(expectedTitle)&&document.getElementById('title').textContent.includes(expectedTitle)"))throw Error('선택 대상 불일치');
   }],
+  ['새 대화 화면이 열려 있어도 요청한 대화가 앞에 보임',async ui=>{
+    globalThis.uxVoice.intent={action:'result'};
+    await ui.click('.vc-fold');
+    await ui.evaluate("document.getElementById('new-task-panel').hidden=false;document.body.classList.add('creating-workspace');true");
+    await ui.click('.vc-return');
+    await ui.evaluate("document.querySelector('#voice-control input').value='최근 답변 보여 줘';true");
+    await ui.click('#voice-control form button');
+    await ui.wait(600);
+    if(!await ui.evaluate("document.getElementById('new-task-panel').hidden&&!document.body.classList.contains('creating-workspace')"))throw Error('새 대화 화면이 대화를 덮음');
+  }],
   ['지시 내용을 초안에 넣고 전송은 보류',async ui=>{
     const before=globalThis.uxHub.hits.length;
     globalThis.uxVoice.intent={action:'draft',text:'실패 원인 확인해 줘'};
@@ -58,12 +68,12 @@ export const scenarios=[
     await ui.expectVisible('#prompt');
     if(!await ui.evaluate("!document.querySelector('#voice-control').open&&document.getElementById('prompt').value==='실패 원인 확인해 줘'"))throw Error('작업 화면 전환 실패');
     await ui.click('#voice-resume .vc-return');
-    if(globalThis.uxVoice.opened!==opened||!await ui.evaluate("document.querySelectorAll('.vc-turn').length===3&&document.querySelector('#voice-control').open"))throw Error('대화가 초기화됨');
+    if(globalThis.uxVoice.opened!==opened||!await ui.evaluate("document.querySelectorAll('.vc-turn').length===4&&document.querySelector('#voice-control').open"))throw Error('대화가 초기화됨');
   }],
   ['인식이 먼저 끝나면 작업 초안과 별개로 명령 입력란에서 검토',async ui=>{
     const turns=globalThis.uxVoice.turns;
     await ui.click('.vc-mic');
-    if(globalThis.uxVoice.turns!==turns||!await ui.evaluate("document.querySelector('#voice-control input').value==='두 번째 거 열어'&&document.getElementById('prompt').value==='실패 원인 확인해 줘'&&document.querySelectorAll('.vc-turn').length===3&&!document.querySelector('.vc-status').hidden"))throw Error('자동 종료된 음성 처리 오류');
+    if(globalThis.uxVoice.turns!==turns||!await ui.evaluate("document.querySelector('#voice-control input').value==='두 번째 거 열어'&&document.getElementById('prompt').value==='실패 원인 확인해 줘'&&document.querySelectorAll('.vc-turn').length===4&&!document.querySelector('.vc-status').hidden"))throw Error('자동 종료된 음성 처리 오류');
   }],
   ['접은 동안 대화를 바꾸면 검토 중인 명령을 원래 대화에만 보관',async ui=>{
     const turns=globalThis.uxVoice.turns;
