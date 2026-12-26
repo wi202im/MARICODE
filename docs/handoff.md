@@ -1,44 +1,20 @@
 # Maricode 인계
 
+## 원격 AI 대화 모듈 9 배포 — 2026-12-26
+
+- **구현** · `5ca1e59`에서 승인 대기·작업 중 목록을 요청하면 검색 범위 안에서 ‘확인 중’ 또는 ‘상태 확인 필요’인 대화 수를 따로 안내한다. 확인된 결과가 0개여도 안내한다. 전체 목록과 선택 번호는 그대로 유지한다.
+- **된다 — 자동 검사** · 수정 전 안내가 빠지는 문제를 재현하고 수정 후 음성 화면 검사 13개, Node 26.12.1 `npm test` 전체 557개가 통과했다. 이전 559개에서 시제품 검사 3개가 빠지고 회귀 검사 1개가 늘었다.
+- **된다 — 공개 채널** · 1.4.7 앱 번들의 업데이트 코드로 공개 채널에서 모듈 8을 9로 갱신했다. 분리한 캐시에서 서명 검증, 배포 코드 일치와 캐시 재사용을 확인했다. 스타일과 모델 지시문은 바뀌지 않았다.
+- **적용 범위** · 1.4.7 원격 PWA는 AI 대화창을 다시 열 때 갱신을 확인한다. 직전 조회 후 5분 이내에는 기존 버전을 쓴다. Mac 내장 화면은 다음 앱 빌드에 반영된다. 이번에는 DMG를 발행하지 않았다.
+- **확인 안 함** · 실제 휴대폰, 마이크와 구독을 연결한 전체 동작은 확인하지 않았다.
+
 ## 전체 코드 리뷰 17건 중 16건 수정 — 2026-12-26
 
 - **구현 — 로그인과 기기** · 강제로 닫힌 공식 로그인 창이 새 로그인·CLI 연결 변경·프로젝트 변경·앱 초기화를 막지 않는다. 프로세스 번호와 시각이 없는 옛 기록은 24시간 뒤 끝난 것으로 본다. 기기 연결을 끊으면(복사된 비밀이 다시 쓰여 자동 해제된 경우 포함) 그 기기에 발급한 유효한 토큰을 모두 거절하고 원격의 실시간 연결과 미디어 링크를 전부 끝낸다. 다른 기기는 자동으로 다시 연결되지만 열어 둔 영상·이미지는 다시 열어야 한다.
 - **구현 — AI 대화 모드** · 쓰지 않는 Codex 공급자 설정과 공식 ChatGPT 주소는 허용하고 ChatGPT 주소를 바꾸는 설정은 계속 거절한다. Codex에 없는 부가 기능 이름은 건너뛰되, 실행·외부 접근 기능을 끌 수 없으면 켜지 않는다. 버튼 사용도 미사용 시간에 반영하고, 같은 등록 기기가 로그인을 갱신해도 대화를 유지한다. 요청한 대화를 새 대화 화면이 덮지 않는다. macOS 26 이상의 새 음성 인식이 시작되지 않으면 기존 기기 내 인식으로 이어간다.
 - **구현 — 나머지** · 파일 저장 시 BOM 유지, 브랜치 당겨오기 중 앱 종료 보류, 승인 대기 세션이 있는 폴더의 당겨오기·이동·삭제 차단, 요청 본문 읽기 17곳 통합, 쓰지 않는 `design/` 화면 삭제.
 - **안 된다 — Google 계정 변경 감지** · 공식 agy가 계정 식별값을 준다는 근거를 찾지 못해 감지하지 못한다. 설정 화면에 계정을 바꿨다면 모드를 껐다 켜라는 안내만 넣었다.
-- **안 된다 — 승인·작업 중 목록의 상태 미확인 안내** · 상태를 확인하지 못한 대화가 있어도 “승인이 필요한 대화가 없어요”라고 답하는 문제가 남았다. 서명된 음성 모듈을 바꿔야 하는데 이 Mac에 `.runtime/voice-signing.pem`이 없다. 키가 있는 Mac에서 아래 변경을 적용하고 `node tools/sign-voice.mjs 9` 후 `npm test`, 커밋·push한다. push하면 원격 화면에 바로 배포된다. 임시 복사본에서 이 변경의 답변 문구와 기존 음성 화면 검사 12개 통과를 확인했다.
-
-```diff
---- a/pilots/hapi/client-probe/voice-control.mjs
-+++ b/pilots/hapi/client-probe/voice-control.mjs
-@@ -22,7 +22,8 @@ export function resolveCommand(cmd,rows,displayed,current){
-   }else if(cmd.action!=='list')matches=rows.filter(row=>row.id===current);
-   if(cmd.action==='list'){
-     const state={working:'작업 중',approval:'승인 필요'}[cmd.filter];
--    return {action:'list',rows:state?matches.filter(row=>row.state===state):matches};
-+    const unknown=state?matches.filter(row=>['상태 확인 필요','확인 중'].includes(row.state)).length:0;
-+    return {action:'list',rows:state?matches.filter(row=>row.state===state):matches,...(unknown?{unknown}:{})};
-   }
-   if(!matches.length)throw Error('대상을 찾을 수 없습니다. 대화 목록을 확인해 주세요.');
-   if(matches.length>1)return {action:'list',rows:matches};
-@@ -66,11 +67,11 @@ export function voiceReply(target,intent,title){
-   const name='“'+title+'”';
-   switch(target.action){
-     case 'list': {
--      const count=target.rows.length;
-+      const count=target.rows.length,unsure=target.unknown?' '+target.unknown+'개는 상태를 확인하지 못했어요.':'';
-       const kind={approval:'승인이 필요한 대화',working:'작업 중인 대화'}[intent.filter]??'대화';
--      if(!count)return (intent.query?'조건에 맞는 대화':kind)+'가 없어요.';
-+      if(!count)return (intent.query?'조건에 맞는 대화':kind)+'가 없어요.'+unsure;
-       if(intent.action!=='list')return '어느 대화에서 진행할까요? 번호를 말하거나 목록에서 골라 주세요.';
--      return (intent.query?'조건에 맞는 ': '')+kind+'가 '+count+'개 있어요.';
-+      return (intent.query?'조건에 맞는 ': '')+kind+'가 '+count+'개 있어요.'+unsure;
-     }
-     case 'open':return name+' 대화를 열었어요.';
-     case 'result':return name+'의 최근 답변이에요.';
-```
-
-- **된다 — 자동 검사** · Node 26.12.1 `npm test` 559개 통과. 새 검사를 수정 전 코드(`1c5b296`)에 돌려 수정한 동작의 검사가 실패함을 확인했다. 본문 읽기 통합은 기존 동작을 유지하는 변경이라 수정 전에도 통과한다. 음성 인식 대체와 안내 문구는 자동 검사가 없다. Swift 소스는 타입 검사만 통과했다. 실제 Codex 0.166.0을 빈 프로필로 실행해 기능 이름과 공급자·주소 설정 처리를 확인했다(로그인·AI 호출 없음).
+- **된다 — 자동 검사** · Node 26.12.1 `npm test` 559개 통과. 새 검사를 수정 전 코드(`1c5b296`)에 돌려 수정한 동작의 검사가 실패함을 확인했다. 본문 읽기 통합은 기존 동작을 유지하는 변경이라 수정 전에도 통과한다. 음성 인식 대체는 자동 검사가 없다. Swift 소스는 타입 검사만 통과했다. 실제 Codex 0.166.0을 빈 프로필로 실행해 기능 이름과 공급자·주소 설정 처리를 확인했다(로그인·AI 호출 없음).
 - **된다 — 모의 화면** · 합성 Hub와 헤드리스 Chrome으로 전체 과업 통과(‘새 대화 시작 화면’은 기존대로 건너뜀). 새 대화 화면이 덮는 문제는 수정 줄을 빼면 실패하고 넣으면 통과했다.
 - **확인 안 함** · Mac 앱 빌드와 설치본, 실제 로그인 창 강제 종료, 실제 휴대폰의 기기 끊기, 마이크와 음성 인식 대체, 실제 구독 호출. 앱에 적용하려면 새 Mac 빌드가 필요하다. 릴리스·DMG는 만들지 않았다.
 - **삭제** · 사용자 지시로 쓰지 않는 `secure-login/` 시제품과 그 검사를 지웠다. 앱 번들에는 1.2.5부터 들어 있지 않았다. 아래 이전 기록의 ‘소스 유지’는 당시 상태이며, 필요하면 Git 이력에서 되살린다.
