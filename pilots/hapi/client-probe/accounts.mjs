@@ -1,8 +1,9 @@
 import {agyAccountSettings,agyEnvironment,agyLimitRecord,agyVersion} from './agy.mjs';
 import {engines as agents} from './engines.mjs';
 import {accountProfiles} from './account-profiles.mjs';
+import {loginPhase,loginPending} from './login-state.mjs';
 import {execFile,spawn} from 'node:child_process';
-import {readFile,writeFile,mkdir,rm,access,stat,open as openFile} from 'node:fs/promises';
+import {readFile,writeFile,mkdir,rm,stat,open as openFile} from 'node:fs/promises';
 import {join,isAbsolute} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 const quote=s=>"'"+s.replaceAll("'","'\\''")+"'";
@@ -58,18 +59,17 @@ export function createAccounts(configPath,{run=runStatus,open=openTerminal}={}){
  }
  async function status(agent){
   checkAgent(agent);let c;try{c=await config(configPath,agent);}catch(e){return {state:e.code==='AI_NOT_CONFIGURED'?'not-configured':'configuration-error',loginPending:false,loginPhase:null};}if(agent==='agy')return {...await agyStatus(c),loginPending:false,loginPhase:null};if(c.cliConnectionRequired&&!(await accountProfiles(configPath).list())[agent]?.confirmed)return {state:'connection-required',loginPending:false,loginPhase:null};const result=accountStatus(agent,await run(c.binaries[agent],statusArgs(agent),{env:c.env,cwd:c.cwd}));
-  const lock=join(c.directory,agent+'.login');let phase=null;
-  try{phase=JSON.parse(await readFile(join(lock,'state.json'),'utf8')).phase;}catch{try{await access(lock);phase='opening';}catch{}}
-  return {...result,loginPending:phase==='opening'||phase==='running',loginPhase:phase};
+  const phase=await loginPhase(join(c.directory,agent+'.login'));
+  return {...result,loginPending:loginPending(phase),loginPhase:phase};
  }
  async function start(agent){
   checkAgent(agent);if(agent==='agy')return status(agent);if(starting.has(agent))return status(agent);starting.add(agent);
   try{const before=await status(agent);if(before.state!=='signed-out'||before.loginPending)return before;
   const c=await config(configPath,agent),lock=join(c.directory,agent+'.login');await mkdir(c.directory,{recursive:true,mode:0o700});
-  // Only a known finished attempt can be replaced. An uncertain launch stays locked.
-  if(before.loginPhase==='finished')await rm(lock,{recursive:true});
+  // Only an attempt known to be over can be replaced. An uncertain launch stays locked.
+  if(before.loginPhase)await rm(lock,{recursive:true});
   try{await mkdir(lock,{mode:0o700});}catch(error){if(error.code==='EEXIST')return status(agent);throw error;}
-  await writeFile(join(lock,'state.json'),JSON.stringify({phase:'opening'}),{mode:0o600});
+  await writeFile(join(lock,'state.json'),JSON.stringify({phase:'opening',at:Date.now()}),{mode:0o600});
   const script=join(lock,'login.command');
   await writeFile(script,`#!/bin/sh\nexec ${quote(process.execPath)} ${quote(fileURLToPath(import.meta.url))} ${quote(configPath)} ${quote(agent)}\n`,{mode:0o700});
   try{await open(script);}catch{throw Error('로그인 창 실행 결과를 확인할 수 없습니다. Mac 터미널을 확인하세요. 자동으로 다시 열지 않습니다.');}
@@ -92,7 +92,7 @@ async function loginInTerminal(configPath,agent){
  if(c.cliConnectionRequired&&!(await accountProfiles(configPath).list())[agent]?.confirmed)throw Error('CLI connection confirmation required');
  // Opening the same .command twice must not start two login flows.
  const handle=await openFile(join(lock,'started'),'wx',0o600);await handle.close();
- await writeFile(join(lock,'state.json'),JSON.stringify({phase:'running'}),{mode:0o600});
+ await writeFile(join(lock,'state.json'),JSON.stringify({phase:'running',pid:process.pid}),{mode:0o600});
  try{
   const state=accountStatus(agent,await runStatus(c.binaries[agent],statusArgs(agent),{env:c.env,cwd:c.cwd}));
   if(state.state!=='signed-out'){console.log('기존 인증이 있거나 상태를 확인할 수 없어 새 로그인을 시작하지 않았습니다.');return;}

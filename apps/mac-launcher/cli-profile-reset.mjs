@@ -1,5 +1,6 @@
 import {readFile,writeFile,rename,lstat,rm,readdir,stat} from 'node:fs/promises';
 import {join,isAbsolute} from 'node:path';import {homedir,userInfo} from 'node:os';import {randomUUID} from 'node:crypto';
+import {loginPhase,loginPending} from '../../pilots/hapi/client-probe/login-state.mjs';
 const key='cli-shared-profile-v1';
 const json=async path=>JSON.parse(await readFile(path,'utf8'));
 async function plain(path,directory=false){try{const s=await lstat(path);if(s.isSymbolicLink()||!(directory?s.isDirectory():s.isFile()))throw Error('CLI reset boundary invalid');return true;}catch(e){if(e.code==='ENOENT')return false;throw e;}}
@@ -16,7 +17,7 @@ export async function resetLegacyCliProfiles(directory){
  const env=await json(environment),profiles=join(setup,'profiles');
  const legacy=await plain(profiles,true);await plain(join(setup,'account-profiles.json'));
  // Old official login processes must finish before their profile is removed.
- if(legacy)for(const agent of ['claude','codex']){const login=join(setup,'login',agent+'.login');if(await plain(login,true)){const state=await json(join(login,'state.json'));if(state.phase!=='finished')throw Error('CLI login still pending');}}
+ if(legacy)for(const agent of ['claude','codex']){const login=join(setup,'login',agent+'.login');await plain(login,true);if(loginPending(await loginPhase(login)))throw Error('CLI login still pending');}
  if(legacy){
   const home=typeof env.HOME==='string'&&isAbsolute(env.HOME)?env.HOME:homedir();
   // Reset only app connection fields. Existing CLI folders, project files and Hub history are untouched.

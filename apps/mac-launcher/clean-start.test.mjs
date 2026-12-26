@@ -24,3 +24,9 @@ test('a requested app reset clears app data once per request, keeping external f
   await requestAppReset(directory);assert.equal((await appReset(directory)).reset,true);await assert.rejects(access(join(directory,'environment.json')));
  }finally{await lock.release();}
 });
+test('a login window closed hard does not block the reset forever',async t=>{
+ const {requestAppReset,appReset}=await import('./clean-start.mjs');const {spawnSync}=await import('node:child_process');
+ const {directory}=await fixture(t),login=join(directory,'local-setup/login/claude.login');await mkdir(login,{recursive:true});
+ await writeFile(join(login,'state.json'),JSON.stringify({phase:'running',pid:spawnSync(process.execPath,['-e','']).pid}));await requestAppReset(directory);
+ const lock=await acquireRuntimeLock(directory);try{assert.equal((await appReset(directory)).reset,true);await assert.rejects(access(login));}finally{await lock.release();}
+});

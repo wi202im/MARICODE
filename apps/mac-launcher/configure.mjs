@@ -11,6 +11,7 @@ import {pathToFileURL} from 'node:url';
 import {checkDataFormat} from './data-format.mjs';
 import {createAccountRegistration} from '../../pilots/hapi/client-probe/account-registration.mjs';
 import {toolPath} from './cli-profile-reset.mjs';
+import {loginPhase,loginPending} from '../../pilots/hapi/client-probe/login-state.mjs';
 const absolute=p=>typeof p==='string'&&isAbsolute(p)&&!/[\u0000-\u001f:]/.test(p);
 async function absent(path){try{await lstat(path);}catch(e){if(e.code==='ENOENT')return;throw e;}throw Error('Existing configuration preserved');}
 export async function initializeDesktop({directory,binary}){
@@ -58,12 +59,7 @@ export async function changeDesktopProject({directory,project,expectedProject}){
   await mkdir(configPath+'.register-lock',{mode:0o700});registrationLock=configPath+'.register-lock';
   const {config}=await localAccount(directory);
   if(config.cwd!==expectedProject)throw Error('Configuration changed');
-  for(const agent of ['codex','claude']){
-   const login=join(config.directory,agent+'.login');
-   try{await lstat(login);}catch(error){if(error.code==='ENOENT')continue;throw error;}
-   const state=JSON.parse(await readFile(join(login,'state.json'),'utf8'));
-   if(state.phase!=='finished')throw Error('Login pending');
-  }
+  for(const agent of ['codex','claude'])if(loginPending(await loginPhase(join(config.directory,agent+'.login'))))throw Error('Login pending');
   temp=configPath+'.'+randomUUID()+'.tmp';
   await writeFile(temp,JSON.stringify({...config,cwd:project})+'\n',{flag:'wx',mode:0o600});
   await rename(temp,configPath);temp=undefined;

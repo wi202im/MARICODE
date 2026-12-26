@@ -12,6 +12,7 @@ import {prepareRunner,accountRevision} from './machine-setup.mjs';
 import {launchRunner} from './runner-launch.mjs';
 import {claudeImports} from './claude-import.mjs';
 import {codexImports} from './codex-import.mjs';
+import {loginPhase,loginPending} from './login-state.mjs';
 import {accountProfiles} from './account-profiles.mjs';
 import {createSessionTerminal,terminalPending} from './session-terminal.mjs';
 import {discoverClaudeSource,discoverCliSource} from './claude-source.mjs';
@@ -378,7 +379,7 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
    const found=await discoverCliSource(input.agent,{source:input.source});
    return exclusive(async()=>{
     const cfg=JSON.parse(await readFile(c.accountConfig,'utf8'));
-    try{const phase=JSON.parse(await readFile(join(cfg.directory,input.agent+'.login/state.json'),'utf8')).phase;if(phase!=='finished')throw Object.assign(Error('공식 로그인을 마친 뒤 CLI 연결을 변경하세요.'),{rejected:true});}catch(e){if(e.code!=='ENOENT')throw e;}
+    if(loginPending(await loginPhase(join(cfg.directory,input.agent+'.login'))))throw Object.assign(Error('공식 로그인을 마친 뒤 CLI 연결을 변경하세요.'),{rejected:true});
     if(terminalPending(await terminal.status()))throw Object.assign(Error('터미널에서 연 세션을 /exit로 마친 뒤 CLI 연결을 변경하세요. 결과가 미확인이면 터미널을 먼저 확인하세요.'),{rejected:true});
     const before=await state();
     if(!['unprepared','prepared','exited','running'].includes(before)||before==='running'&&!child)throw Object.assign(Error('실행기 상태를 확인한 뒤 전환하세요. CLI 연결을 변경하지 않았습니다.'),{rejected:true});

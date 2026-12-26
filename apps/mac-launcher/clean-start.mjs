@@ -1,5 +1,6 @@
 import {readFile,writeFile,rename,lstat,readdir,rm} from 'node:fs/promises';
 import {join} from 'node:path';import {randomUUID} from 'node:crypto';
+import {loginPhase,loginPending} from '../../pilots/hapi/client-probe/login-state.mjs';
 const marker='clean-start-1.1.0.json';
 const resetJournal='app-reset.json',resetRequest='app-reset-request.json';
 const keep=new Set([marker,resetJournal,'data-format.json','web.lock','web-ownership.sqlite','web-ownership.sqlite-wal','web-ownership.sqlite-shm','web-ownership.sqlite-journal']);
@@ -13,7 +14,7 @@ async function checkLogin(directory){
  if(await info(join(setup,'accounts.json.register-lock')))throw blocked();
  const root=join(setup,'login');if(!await plainDirectory(root))return;
  for(const agent of ['claude','codex']){
-  const login=join(root,agent+'.login');if(await plainDirectory(login)&&!['finished','failed'].includes((await json(join(login,'state.json'))).phase))throw blocked();
+  const login=join(root,agent+'.login');if(loginPending(await loginPhase(login)))throw blocked();
   const cli=join(root,'official-cli-'+agent);if(await plainDirectory(cli)){
    const current=await json(join(cli,'current.json'));if(!/^[a-f0-9-]{36}$/i.test(current.id??''))throw blocked();const run=join(cli,current.id);await plainDirectory(run);if(!['finished','failed'].includes((await json(join(run,'state.json'))).phase))throw blocked();
   }
