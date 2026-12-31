@@ -1,6 +1,7 @@
 import {messageLimit} from './usage-limits.mjs';
 import {messageView} from './core.mjs';
 import {toolViews} from './workflow.mjs';
+import {peerCall,resultText,sessionTarget} from './session-links.mjs';
 export function formatDuration(ms){if(!Number.isFinite(ms)||ms<0)return '';const s=Math.floor(ms/1000);return s<60?`${s}초`:`${Math.floor(s/60)}분 ${s%60}초`;}
 export function editPreview(input){
  if(typeof input?.old_string==='string'&&typeof input?.new_string==='string')return {before:input.old_string,after:input.new_string};
@@ -81,6 +82,12 @@ export function reasoningText(message){
  if(c?.type==='output'&&d?.type==='assistant'&&Array.isArray(d.message?.content))return d.message.content.filter(b=>b?.type==='thinking'&&typeof b.thinking==='string').map(b=>b.thinking.trim()).filter(Boolean).join('\n\n')||null;
  return null;
 }
+// Work handed to another conversation is part of the talk, not a technical step: who got it, what was asked, or why it failed.
+export function delegation(tool){
+ if(!/(ping|spawn)_peer$/.test(tool.name??'')||!['result','error'].includes(tool.state))return null;
+ const {message,name,sessionIdPrefix}=tool.input??{},call=tool.state==='result'?peerCall(tool.name,tool.output):null,cited=String(sessionIdPrefix??'');
+ return {to:call?.to??sessionTarget('/sessions/'+cited),name:call?.name??name??'',text:typeof message==='string'?message:'',error:call?null:resultText(tool.output).trim()||'결과를 확인하지 못했습니다.'};
+}
 // Keep activity at the original call position, even when its result arrives
 // after other messages. Never infer child-agent completion from spawn success.
 export function chatTimeline(messages){
@@ -105,6 +112,7 @@ export function chatTimeline(messages){
    if(Number.isFinite(tool.start)&&Number.isFinite(tool.end)&&tool.end>=tool.start)tool.duration=tool.end-tool.start;
    if(seen.has(ref.id))continue;seen.add(ref.id);tool.parent=parent;
    for(const c of editChanges(tool)){const prev=turn.get(c.path);turn.set(c.path,prev?{...prev,kind:prev.kind==='add'?'add':c.kind,diff:prev.diff+'\n'+c.diff,added:prev.added+c.added,removed:prev.removed+c.removed}:c);}
+   const sent=delegation(tool);if(sent){rows.push({kind:'delegation',key:'tool-'+ref.id,parent,at:tool.start,...sent});continue;}
    const last=rows.at(-1);if(last?.kind==='activity'&&last.parent===parent)last.tools.push(tool);else rows.push({kind:'activity',key:'tool-'+ref.id,parent,tools:[tool]});
   }
   const event=m.content?.content?.type==='event',note=event&&d?.type==='compact-summary'?{error:false,text:'대화를 요약해 컨텍스트를 줄였습니다. 이후 대화는 요약을 바탕으로 이어집니다.'}:event&&['message','error'].includes(d?.type)&&typeof d.message==='string'?noticeText(d):null;

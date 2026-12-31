@@ -403,11 +403,24 @@ export const scenarios=[
    await ui.evaluate("(()=>{const p=document.getElementById('prompt');p.value='';p.dispatchEvent(new Event('input',{bubbles:true}));return true;})()");return {changes:1};}],
   ['맡긴 작업 결과 확인은 초안만 넣음',async ui=>{const before=globalThis.uxHub.hits.filter(h=>h.endsWith('/messages')).length;await ui.click('세션 동작');const r=await ui.click('#check-delegated');
    if(!(await ui.evaluate("document.getElementById('prompt').value")).includes('inspect_peer'))throw Error('초안 없음');if(globalThis.uxHub.hits.filter(h=>h.endsWith('/messages')).length!==before)throw Error('바로 전송됨');return r;}],
-  ['답변이 따로 표시됨',async ui=>{globalThis.uxExtra=[{session:ids.claude,id:'peer-1',seq:90,localId:'peer-1',createdAt:Date.now(),content:{role:'user',content:{type:'text',text:`Reply from peer [결제 API 리팩터링](/sessions/${ids.codex}):\n\n**검토 완료** 문제 없음`}}}];
-   await ui.evaluate("document.dispatchEvent(new Event('visibilitychange'));true");await ui.expectVisible('.bubble.peer-message',10000);
-   const r=JSON.parse(await ui.evaluate("(()=>{const e=document.querySelector('.bubble.peer-message');return JSON.stringify([e.querySelector('small').textContent,!!e.querySelector('strong'),e.textContent.includes('Reply from peer')]);})()"));
+  ['맡긴 기록과 양쪽 목록 상태',async ui=>{const key='ping-peer-ux-1',at=Date.now(),agent=data=>({role:'agent',content:{type:'output',data}});
+   globalThis.uxExtra=[{session:ids.claude,id:'send-1',seq:80,createdAt:at,content:agent({type:'assistant',message:{content:[{type:'tool_use',id:'peer-call',name:'mcp__hapi__ping_peer',input:{sessionIdPrefix:ids.busy,message:'이번 릴리스에 **빠진 항목**을 찾아줘'}}]}})},
+    {session:ids.claude,id:'send-2',seq:81,createdAt:at+1,content:agent({type:'user',message:{content:[{type:'tool_result',tool_use_id:'peer-call',content:[{type:'text',text:`queued to ${ids.busy} (예전 이름) localId=${key}; its reply will be posted here`}]}]}})},
+    {session:ids.busy,id:'recv-1',seq:80,localId:key,createdAt:at,invokedAt:at+2,content:{role:'user',content:{type:'text',text:'이번 릴리스에 **빠진 항목**을 찾아줘'}}}];
+   await ui.evaluate("document.dispatchEvent(new Event('visibilitychange'));true");await ui.expectVisible('.bubble.peer-message.sent',10000);
+   const label=id=>ui.evaluate(`document.querySelector('[data-session-id="${id}"] small')?.textContent??''`);
+   for(let i=0;i<40&&!((await label(ids.claude)).includes('답변 기다리는 중')&&(await label(ids.busy)).includes('맡은 일 작업 중'));i++)await ui.wait(250);
+   const seen=[await label(ids.claude),await label(ids.busy),await ui.evaluate("document.querySelector('.bubble.peer-message.sent').textContent")];
+   if(!seen[0].includes('답변 기다리는 중')||!seen[1].includes('맡은 일 작업 중')||!seen[2].includes('릴리스 노트 정리 대화에 맡김')||seen[2].includes('**'))throw Error(JSON.stringify(seen));return {changes:1};}],
+  ['받은 대화에서 누가 맡겼는지 확인',async ui=>{const r=await ui.click('.bubble.peer-message.sent .session-link');
+   for(let i=0;i<40&&!(await ui.evaluate("document.querySelector('.bubble.peer-message:not(.sent) small')?.textContent??''")).includes('파일 뷰어');i++)await ui.wait(250);
+   const text=await ui.evaluate("document.querySelector('.bubble.peer-message:not(.sent) small')?.textContent??''");if(!text.includes('파일 뷰어 탭 만들기 대화가 맡긴 작업'))throw Error('보낸 대화 이름 없음: '+text);return r;}],
+  ['맡긴 대화로 돌아가기',async ui=>{const r=await ui.click('.bubble.peer-message:not(.sent) .session-link');await ui.wait(800);if(!(await ui.evaluate("document.getElementById('title').textContent")).includes('파일 뷰어'))throw Error('대화가 열리지 않음');return r;}],
+  ['답변이 따로 표시됨',async ui=>{globalThis.uxExtra=[{session:ids.claude,id:'peer-1',seq:90,localId:'ping-peer-ux-2',createdAt:Date.now(),content:{role:'user',content:{type:'text',text:`Reply from peer [결제 API 리팩터링](/sessions/${ids.codex}):\n\n**검토 완료** 문제 없음`}}}];
+   await ui.evaluate("document.dispatchEvent(new Event('visibilitychange'));true");await ui.expectVisible('.bubble.peer-message:not(.sent)',10000);
+   const r=JSON.parse(await ui.evaluate("(()=>{const e=document.querySelector('.bubble.peer-message:not(.sent)');return JSON.stringify([e.querySelector('small').textContent,!!e.querySelector('strong'),e.textContent.includes('Reply from peer')]);})()"));
    if(!r[0].includes('결제 API 리팩터링 대화의 답변')||!r[1]||r[2])throw Error(JSON.stringify(r));return {changes:1};}],
-  ['답변한 대화로 이동',async ui=>{const r=await ui.click('.bubble.peer-message .session-link');globalThis.uxExtra=null;await ui.wait(800);if(!(await ui.evaluate("document.getElementById('title').textContent")).includes('결제 API'))throw Error('대화가 열리지 않음');return r;}]]},
+  ['답변한 대화로 이동',async ui=>{const r=await ui.click('.bubble.peer-message:not(.sent) .session-link');globalThis.uxExtra=null;await ui.wait(800);if(!(await ui.evaluate("document.getElementById('title').textContent")).includes('결제 API'))throw Error('대화가 열리지 않음');return r;}]]},
  {name:'CLI 명령 쓰기',goal:'/config 같은 명령을 쓰려 한다',session:ids.claude,steps:[
   ['입력창 누르기',ui=>ui.click('#prompt')],['“/config” 입력',ui=>ui.type('/config')],['보내기',ui=>ui.click('#send')]]},
  {name:'명령 팔레트로 기능 찾기',goal:'⌘K로 터미널 이어가기를 찾는다',session:ids.claude,steps:[

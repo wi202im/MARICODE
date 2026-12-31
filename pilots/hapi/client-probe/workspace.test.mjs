@@ -120,6 +120,21 @@ test('a finished conversation not yet opened reads as done until it is opened; a
  assert.deepEqual(rowStatus('작업 중',true),{label:'작업 중',dot:'working'});
  assert.deepEqual(rowStatus('실행 종료',false),{label:'실행 종료',dot:'ended'});
 });
+test('waiting for another conversation and working for one read differently, below approval',async()=>{
+ const {rowStatus}=await import('./workspace.mjs'),waiting={waiting:['b']},task={task:true,from:'a'};
+ assert.deepEqual(rowStatus('입력 대기',true,waiting),{label:'답변 기다리는 중',dot:'waiting'});
+ assert.deepEqual(rowStatus('작업 중',false,task),{label:'맡은 일 작업 중',dot:'working'});
+ assert.equal(rowStatus('작업 중',false,waiting).label,'작업 중');assert.equal(rowStatus('입력 대기',true,task).label,'작업 완료');
+ assert.equal(rowStatus('승인 필요',false,task).label,'승인 필요');assert.equal(rowStatus('실행 종료',false,waiting).label,'실행 종료');
+});
+test('conversations in a worktree made for delegated work join the project list without a new level',async()=>{
+ const {workspaceHierarchy,inlineDefaultWorkspace}=await import('./workspace.mjs');
+ const base={key:'p',projectId:'p',label:'shop',path:'/shop'},made={key:'wt',projectId:'p',parentKey:'p',label:'fix',path:'/shop-worktrees/fix',worktree:true,delegated:true};
+ const card=(id,path)=>({config:{id,project:path},projectPath:path,machineId:'mac',host:'mac'});
+ const [only,...rest]=workspaceHierarchy([base,made],[card('one','/shop'),card('two','/shop-worktrees/fix')]);
+ assert.equal(rest.length,0);assert.equal(only.workspaces.length,1);assert.equal(inlineDefaultWorkspace(only),true);assert.deepEqual(only.workspaces[0].cards.map(c=>c.config.id),['one','two']);
+ assert.equal(workspaceHierarchy([base,made],[])[0].workspaces.length,1);
+});
 
 test('sidebar pulses for background tasks after the answer ends and preserves approval priority',async()=>{
  const {rowStatus}=await import('./workspace.mjs');

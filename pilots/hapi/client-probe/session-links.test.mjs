@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {sessionTarget,sessionReference,sessionParts,peerMessage,sessionMentions} from './session-links.mjs';
+import {sessionTarget,sessionReference,sessionParts,peerMessage,peerCall,sessionMentions} from './session-links.mjs';
 const id='11111111-1111-4111-8111-111111111111',other='22222222-2222-4222-8222-222222222222';
 test('a session reference survives any title and is found again in plain text',()=>{
  const ref=sessionReference(id,'결제 [API]\n정리');assert.equal(ref,`[결제 API 정리](/sessions/${id})`);
@@ -21,4 +21,11 @@ test('@ finds sessions by title regardless of spaces and inserts a reference',()
  const list=[{id,title:'결제 API 리팩터링',detail:'Codex · 작업 중'},{id:other,title:'릴리스 노트',detail:''}];
  assert.deepEqual(sessionMentions(list,'결제api'),[{fileName:'결제 API 리팩터링',filePath:'대화 · Codex · 작업 중',fullPath:id,insert:`[결제 API 리팩터링](/sessions/${id})`}]);
  assert.equal(sessionMentions(list,'').length,2);assert.equal(sessionMentions(list,'없음').length,0);assert.equal(sessionMentions(list,'',1).length,1);
+});
+test('peer tool results name the exact target; anything else is not a delegation',()=>{
+ const id='11111111-1111-4111-8111-111111111111',local='ping-peer-22222222-2222-4222-8222-222222222222';
+ assert.deepEqual(peerCall('mcp__hapi__ping_peer',[{type:'text',text:`Accepted for ${id} (resumed) (사무실 (2층)) localId=${local} — delivery shows in the recipient chat; its reply will be posted here`}]),{to:id,name:'사무실 (2층)',localId:local,reply:true});
+ assert.deepEqual(peerCall('mcp__hapi__spawn_peer',{content:[{type:'text',text:`Spawned ${id} (새 일)`}]}),{to:id,name:'새 일',localId:null,reply:false});
+ assert.equal(peerCall('mcp__hapi__ping_peer','Failed to ping peer: offline'),null);
+ assert.equal(peerCall('Bash',`Spawned ${id} (새 일)`),null);assert.equal(peerCall('mcp__hapi__ping_peer',undefined),null);
 });

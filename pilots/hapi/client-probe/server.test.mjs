@@ -309,6 +309,24 @@ test('offline file reads expose a recoverable runner error without forwarding fi
  const r=await fetch(`http://127.0.0.1:${proxy.address().port}/api/sessions/${id}/directory?path=`,{headers:{Authorization:'Bearer synthetic'}});assert.equal(r.status,409);assert.equal((await r.json()).reason,'RUNNER_OFFLINE');assert.equal(reads,0);
 });
 
+test('a message naming or citing an ended conversation is sent as is and gets that conversation\'s Runner ready, once and only if visible',async t=>{
+ const [ended,running,hidden,foreign]=[2,3,4,5].map(n=>`${n}2222222-1111-4111-8111-111111111111`),forwarded=[],prepared=[];let release;
+ const hub=http.createServer(async(req,res)=>{let raw='';for await(const p of req)raw+=p;res.setHeader('Content-Type','application/json');
+  if(req.method==='POST'){forwarded.push(JSON.parse(raw).text);return res.end('{"ok":true}');}
+  const sid=req.url.split('/')[3];if(!sid)return res.end(JSON.stringify({sessions:[]}));res.end(JSON.stringify({session:{active:sid===running,metadata:{path:'/trial',flavor:'claude'}}}));});await new Promise(r=>hub.listen(0,'127.0.0.1',r));
+ const service={workspace:async auth=>{if(auth!=='Bearer synthetic')throw Object.assign(Error(),{status:401});return [{id,project:'/trial'},{id:ended,project:'/trial',label:'AI 제목',displayName:'사무실 청소'},{id:running,project:'/trial'},{id:hidden,project:'/trial',hidden:true}];},projects:async()=>[{key:'k',path:'/trial'}],
+  // A Runner that is slow to start or cannot start must not hold the message back.
+  ready:(...args)=>{prepared.push(args);return new Promise((_,reject)=>{release=()=>reject(Error('busy'));});}};
+ const proxy=createServer({upstream:`http://127.0.0.1:${hub.address().port}`,runnerService:service});await new Promise(r=>proxy.listen(0,'127.0.0.1',r));t.after(()=>{for(const s of [hub,proxy]){s.closeAllConnections();s.close();}});const origin=`http://127.0.0.1:${proxy.address().port}`;
+ const post=text=>fetch(origin+`/api/sessions/${id}/messages`,{method:'POST',headers:{Origin:origin,Authorization:'Bearer synthetic','Content-Type':'application/json'},body:JSON.stringify({text})});
+ const text=[ended,ended,running,hidden,foreign].map(x=>`[대화](/sessions/${x})`).join(' ')+' 에 맡겨줘';
+ assert.equal((await post(text)).status,200);assert.deepEqual(forwarded,[text]);for(let i=0;i<50&&!prepared.length;i++)await new Promise(r=>setTimeout(r,10));
+ await new Promise(r=>setTimeout(r,50));assert.deepEqual(prepared,[['Bearer synthetic','k','claude',{session:ended}]]);release();
+ assert.equal((await post('참조 없는 메시지')).status,200);await new Promise(r=>setTimeout(r,50));assert.equal(prepared.length,1);
+ assert.equal((await post('이 건은 사무실청소에 위임해서 처리해')).status,200);for(let i=0;i<50&&prepared.length<2;i++)await new Promise(r=>setTimeout(r,10));assert.equal(prepared[1][3].session,ended);release();
+ const read=(method,authorization)=>fetch(origin+'/api/delegations?session='+id,{method,headers:{Origin:origin,...(authorization?{Authorization:authorization}:{})}});
+ assert.equal((await read('GET')).status,401);assert.equal((await read('GET','Bearer wrong')).status,401);assert.deepEqual(await (await read('GET','Bearer synthetic')).json(),{states:{},senders:{}});
+});
 test('explicit resume prepares only the session project and engine before forwarding',async t=>{
  let starts=0,forwarded=0,prepared;const hub=http.createServer((req,res)=>{res.setHeader('Content-Type','application/json');if(req.method==='POST'){forwarded++;return res.end(JSON.stringify({sessionId:id}));}res.end(JSON.stringify({session:{active:false,metadata:{machineId:'own',path:'/trial',flavor:'codex'}}}));});await new Promise(r=>hub.listen(0,'127.0.0.1',r));
  const service={workspace:async()=>[{id,project:'/trial'}],projects:async()=>[{key:'project-key',path:'/trial'}],ready:async(...args)=>{starts++;prepared=args;},status:async scope=>{assert.deepEqual(scope,{session:id});return {workspaceAvailable:starts>0};},runSessionMutation:async(fn)=>{assert.equal(starts,1);return fn();}};

@@ -100,3 +100,12 @@ test('the latest answer skips usage-limit notices and subagent reports',async()=
  assert.equal(latestAnswer([answer,say(2,'중간 보고','task-1')]),'최종 답변');
  assert.equal(latestAnswer([]),undefined);
 });
+test('work handed to another conversation is its own record at the call position; a failed one says why',async()=>{
+ const {chatTimeline}=await import('./chat-presentation.mjs'),to='11111111-1111-4111-8111-111111111111';
+ const call=(id,name,input)=>({id:'c'+id,seq:1,createdAt:5,content:{role:'agent',content:{type:'output',data:{type:'assistant',message:{content:[{type:'tool_use',id,name,input}]}}}}});
+ const result=(id,text,is_error)=>({id:'r'+id,seq:2,createdAt:6,content:{role:'agent',content:{type:'output',data:{type:'user',message:{content:[{type:'tool_result',tool_use_id:id,is_error,content:[{type:'text',text}]}]}}}}});
+ const ping=call('p','mcp__hapi__ping_peer',{sessionIdPrefix:to,message:'재고를 **정리**해 줘'});
+ assert.deepEqual(chatTimeline([ping]).map(r=>r.kind),['activity']);
+ assert.deepEqual(chatTimeline([ping,call('b','Bash',{command:'ls'}),result('p',`queued to ${to} (사무실 청소) localId=ping-peer-${to}; its reply will be posted here`)]).map(r=>[r.kind,r.to,r.name,r.text,r.error]),[['delegation',to,'사무실 청소','재고를 **정리**해 줘',null],['activity',undefined,undefined,undefined,undefined]]);
+ const failed=chatTimeline([ping,result('p','Failed to ping peer: no_machine_online',true)])[0];assert.equal(failed.kind,'delegation');assert.equal(failed.to,to);assert.match(failed.error,/no_machine_online/);
+});

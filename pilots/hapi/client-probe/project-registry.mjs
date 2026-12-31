@@ -18,7 +18,7 @@ export function projectRegistry(file){
   if(data.sessionViews!==undefined&&(!data.sessionViews||Array.isArray(data.sessionViews)||typeof data.sessionViews!=='object'||Object.entries(data.sessionViews).some(([id,v])=>!uuid(id)||!v||typeof v!=='object'||v.name!==undefined&&typeof v.name!=='string'||v.removed!==undefined&&typeof v.removed!=='boolean'||v.branchPin!==undefined&&!validPin(v.branchPin))))throw Error('Invalid session display settings');
   return data;
  }
- function flatten(data,includeRemoved=false){return data.workspaces.filter(w=>includeRemoved||!w.removed&&!data.projects.find(p=>p.id===w.projectId).removed).map(w=>{const p=data.projects.find(p=>p.id===w.projectId);return {id:w.executionKey,name:w.executionKey===p.id?p.name:w.name,path:w.path,projectId:p.id,projectLabel:p.name,workspaceId:w.id,workspaceLabel:w.name,kind:w.kind,...(w.executionKey!==p.id?{parentId:p.id,worktree:w.kind==='worktree'}:{})};});}
+ function flatten(data,includeRemoved=false){return data.workspaces.filter(w=>includeRemoved||!w.removed&&!data.projects.find(p=>p.id===w.projectId).removed).map(w=>{const p=data.projects.find(p=>p.id===w.projectId);return {id:w.executionKey,name:w.executionKey===p.id?p.name:w.name,path:w.path,projectId:p.id,projectLabel:p.name,workspaceId:w.id,workspaceLabel:w.name,kind:w.kind,...(w.executionKey!==p.id?{parentId:p.id,worktree:w.kind==='worktree',...(w.delegated?{delegated:true}:{})}:{})};});}
  async function list({includeRemoved=false}={}){return flatten(await read(),includeRemoved);}
  async function navigation(){const data=await read();return {sessions:data.sessionViews??{},removed:[...data.projects.filter(p=>p.removed).map(p=>({kind:'project',id:p.id,name:p.name,path:p.path})),...data.workspaces.filter(w=>w.removed&&!data.projects.find(p=>p.id===w.projectId).removed).map(w=>({kind:'workspace',id:w.id,name:w.name,path:w.path}))]};}
  async function edit(input,{legacyPath}={}){
@@ -61,7 +61,7 @@ export function projectRegistry(file){
     return existing;}
    const project=parent??{id:randomUUID(),name:basename(canonical),path:canonical};
    if(!parent)data.projects.push(project);
-   const id=randomUUID(),workspace={id,executionKey:parent?id:project.id,projectId:project.id,path:canonical,name:parent?(options.name??basename(canonical)):'기본 작업공간',kind:parent&&options.worktree===true?'worktree':'directory'};
+   const id=randomUUID(),workspace={id,executionKey:parent?id:project.id,projectId:project.id,path:canonical,name:parent?(options.name??basename(canonical)):'기본 작업공간',kind:parent&&options.worktree===true?'worktree':'directory',...(options.delegated===true?{delegated:true}:{})};
    data.workspaces.push(workspace);temp=file+'.'+randomUUID()+'.tmp';
    await writeFile(temp,JSON.stringify(data)+'\n',{flag:'wx',mode:0o600});await rename(temp,file);temp=null;return flatten(data).find(w=>w.workspaceId===id);
   }finally{if(temp)await rm(temp,{force:true});await rm(lock,{recursive:true});}

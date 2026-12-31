@@ -56,6 +56,13 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
  // Data shared by every Runner of this Mac (plans, worktrees, general chat, imports, handoffs) lives beside the primary slot,
  // so a request moved to another Runner continues the same plan. Lifecycle files stay per Runner slot.
  const shared=config.shared??slot;
+ // A name given in Maricode is what the person calls the conversation, so AI peer tools must find it under that name in the Hub too.
+ // Tried once per name; the lock keeps the AI's own retitling from replacing it. The list never waits for it.
+ const namesSent=new Map();
+ function shareName(authorization,s,name){
+  if(!name||s.metadata.name===name&&s.metadata.titleLocked||namesSent.get(s.id)===name)return;namesSent.set(s.id,name);
+  fetch(c.hubUrl+'/api/sessions/'+s.id,{method:'PATCH',headers:{authorization,'content-type':'application/json'},body:JSON.stringify({name,titleLocked:true}),redirect:'error',signal:AbortSignal.timeout(10000)}).then(r=>r.body?.cancel()).catch(()=>{});
+ }
  // Same session in the official terminal UI, with this Runner generation's environment and Hub.
  const terminal=sessionTerminal??createSessionTerminal({directory:()=>slot+'.terminal',runner:()=>({prepared:c.directory,binary:c.binary,hubUrl:c.hubUrl,tokenFile:c.tokenFile})});
  async function generalDirectory(){return join(await realpath(dirname(shared)),basename(shared)+'.general','general-chat');}
@@ -131,10 +138,20 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
  // Launch/file operations still validate their selected folder separately.
  async function projectRows(generalPath,checkFolders){
   const registry=projectRegistry(c.projectsPath);const registered=await registry.list();const availability=new Map();if(checkFolders)for(const p of registered){try{await registry.get(p.id);availability.set(p.id,true);}catch{availability.set(p.id,false);}}
-  const rows=registered.map(p=>({key:p.id,label:p.path===generalPath?'일반 대화':p.name,general:p.path===generalPath,path:p.path,available:availability.get(p.id),projectId:p.projectId,projectLabel:p.path===generalPath?'일반 대화':p.projectLabel,workspaceId:p.workspaceId,workspaceLabel:p.workspaceLabel,...(p.parentId?{parentKey:p.parentId,worktree:p.worktree===true}:{})}));
+  const rows=registered.map(p=>({key:p.id,label:p.path===generalPath?'일반 대화':p.name,general:p.path===generalPath,path:p.path,available:availability.get(p.id),projectId:p.projectId,projectLabel:p.path===generalPath?'일반 대화':p.projectLabel,workspaceId:p.workspaceId,workspaceLabel:p.workspaceLabel,...(p.parentId?{parentKey:p.parentId,worktree:p.worktree===true,...(p.delegated?{delegated:true}:{})}:{})}));
   const cfg=JSON.parse(await readFile(c.accountConfig,'utf8'));
   if(!cfg.cwd.endsWith('/local-setup/working-directory')&&!(await registry.list({includeRemoved:true})).some(p=>p.path===cfg.cwd))rows.unshift({key:'',label:cfg.cwd.split('/').at(-1),path:cfg.cwd,projectId:legacyProjectId(cfg.cwd)});
   return rows;
+ }
+ // A conversation another one started in its own worktree runs in a folder nobody registered, so it would be invisible.
+ // Only the folder HAPI itself creates beside a registered project is taken in, and never one the person removed.
+ async function adoptWorktrees(sessions,allowed){
+  const found=new Map();for(const {metadata:m} of sessions){const base=allowed.find(p=>p.key&&!p.parentKey&&p.path===m.worktree?.basePath);
+   if(base&&m.path===m.worktree.worktreePath&&dirname(m.path)===base.path+'-worktrees'&&!allowed.some(p=>p.path===m.path))found.set(m.path,base);}
+  if(!found.size)return false;
+  const registry=projectRegistry(c.projectsPath),known=new Set((await registry.list({includeRemoved:true})).map(p=>p.path));let added=false;
+  for(const [path,base] of found)if(!known.has(path))try{if(await realpath(path)===path){await registry.add(path,{parentId:base.projectId,worktree:true,delegated:true});added=true;}}catch{/* Deleted, or the list is being edited: the next read tries again. */}
+  return added;
  }
  async function launchCurrent(project){
   const path=join(c.directory,'prepared.json'),plan=JSON.parse(await readFile(path,'utf8'));
@@ -151,6 +168,8 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
    if(!roots.length)roots=[plan.cwd];
   }
   if(c.projectsPath&&!config.roots)roots.push(await prepareGeneralDirectory());
+  // HAPI puts worktrees for delegated work beside the repository; without that folder their conversations could not be reopened.
+  for(const root of [...roots])try{if((await stat(root+'-worktrees')).isDirectory())roots.push(root+'-worktrees');}catch{/* None made yet. */}
   await writeFile(path,JSON.stringify({...plan,workspaceRoots:[...new Set(roots)]})+'\n',{mode:0o600});
   const token=await readFile(c.tokenFile,'utf8');child=await launch({prepared:c.directory,binary:c.binary,hubUrl:c.hubUrl,token});phase='running';
  }
@@ -159,7 +178,8 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
   const plan=JSON.parse(await readFile(join(c.directory,'prepared.json'),'utf8'));
   // Without a registered key the request means the account's default folder, not whichever folder prepared this generation.
   const path=c.projectsPath?project?(await projectRegistry(c.projectsPath).get(project)).path:await accountDirectory():plan.cwd;
-  return !(plan.workspaceRoots??[plan.cwd]).includes(path)||(agent!==undefined&&!plan.agents?.includes(agent));
+  const served=(plan.workspaceRoots??[plan.cwd]).some(r=>r===path||r.endsWith('-worktrees')&&dirname(path)===r);
+  return !served||(agent!==undefined&&!plan.agents?.includes(agent));
  }
  async function stopOwned(){
   if(await state()!=='running'||!child)throw Error('Owned running process required');
@@ -582,14 +602,16 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
    if(typeof authorization!=='string'||!authorization.startsWith('Bearer '))throw Error('Authentication required');
    if(c.projectsPath&&['unprepared','prepared'].includes(await state())){await authorize(authorization);return [];}
    const data=await authorize(authorization);if(!Array.isArray(data.sessions))throw Error('Workspace unavailable');
-   const allowed=c.projectsPath?await projectRows(await generalDirectory(),false):null;
+   let allowed=c.projectsPath?await projectRows(await generalDirectory(),false):null;
    const views=c.projectsPath?(await projectRegistry(c.projectsPath).navigation()).sessions:{};
    const plan=JSON.parse(await readFile(join(c.directory,'prepared.json'),'utf8'));
    const settings=JSON.parse(await readFile(join(c.directory,'runner-home/settings.json'),'utf8'));
    if(typeof settings.machineId!=='string'||!settings.machineId||typeof plan.cwd!=='string')throw Error('Runner identity unavailable');
    const links=await handoffLinks().catch(()=>({}));
-   return data.sessions.filter(s=>/^[a-f0-9-]{36}$/.test(s.id)&&s.metadata?.machineId===settings.machineId&&(allowed?allowed.some(p=>p.path===s.metadata?.path):s.metadata?.path===plan.cwd))
-    .map(s=>({id:s.id,...(typeof links[s.id]==='string'&&data.sessions.some(x=>x.id===links[s.id])?{parentId:links[s.id]}:{}),...(views[s.id]?.name?{displayName:views[s.id].name}:{}),...(views[s.id]?.removed?{hidden:true}:{}),...(views[s.id]?.branchPin?{branchPin:views[s.id].branchPin}:{}),agent:s.metadata?.flavor,updatedAt:s.updatedAt,createdAt:s.createdAt,label:sessionTitle({id:s.id},s),project:s.metadata.path,projectLabel:allowed?.find(p=>p.path===s.metadata.path)?.projectLabel??allowed?.find(p=>p.path===s.metadata.path)?.label,workspaceId:allowed?.find(p=>p.path===s.metadata.path)?.workspaceId,workspaceLabel:allowed?.find(p=>p.path===s.metadata.path)?.workspaceLabel,...(()=>{const p=allowed?.find(p=>p.path===s.metadata.path),parent=allowed?.find(x=>x.key===p?.parentKey);return p?.worktree&&parent?{worktree:{name:p.label,basePath:parent.path,worktreePath:p.path}}:{};})()}));
+   if(allowed&&await adoptWorktrees(data.sessions.filter(s=>s.metadata?.machineId===settings.machineId),allowed))allowed=await projectRows(await generalDirectory(),false);
+   const rows=data.sessions.filter(s=>/^[a-f0-9-]{36}$/.test(s.id)&&s.metadata?.machineId===settings.machineId&&(allowed?allowed.some(p=>p.path===s.metadata?.path):s.metadata?.path===plan.cwd));
+   for(const s of rows)shareName(authorization,s,views[s.id]?.name);
+   return rows.map(s=>({id:s.id,...(typeof links[s.id]==='string'&&data.sessions.some(x=>x.id===links[s.id])?{parentId:links[s.id]}:{}),...(views[s.id]?.name?{displayName:views[s.id].name}:{}),...(views[s.id]?.removed?{hidden:true}:{}),...(views[s.id]?.branchPin?{branchPin:views[s.id].branchPin}:{}),agent:s.metadata?.flavor,updatedAt:s.updatedAt,createdAt:s.createdAt,label:sessionTitle({id:s.id},s),project:s.metadata.path,projectLabel:allowed?.find(p=>p.path===s.metadata.path)?.projectLabel??allowed?.find(p=>p.path===s.metadata.path)?.label,workspaceId:allowed?.find(p=>p.path===s.metadata.path)?.workspaceId,workspaceLabel:allowed?.find(p=>p.path===s.metadata.path)?.workspaceLabel,...(()=>{const p=allowed?.find(p=>p.path===s.metadata.path),parent=allowed?.find(x=>x.key===p?.parentKey);return p?.worktree&&parent?{worktree:{name:p.label,basePath:parent.path,worktreePath:p.path}}:{};})()}));
   },
   prepare:()=>action('unprepared','preparing',async()=>{await prepare(c.accountConfig,c.directory);phase='prepared';}),
   start:()=>action('prepared','starting',async()=>{if((await snapshot()).configuration!=='matched')throw Error('Prepared configuration changed');await launchCurrent();}),

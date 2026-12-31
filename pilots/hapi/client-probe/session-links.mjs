@@ -24,6 +24,15 @@ export function peerMessage(text){
  if((m=request.exec(text)))return {kind:'request',title:plain(m[1]),id:m[2],text:m[3]};
  return null;
 }
+// Every message another conversation sent carries this id prefix (pingPeer.ts); a person's own message never does.
+export const fromPeer=localId=>typeof localId==='string'&&localId.startsWith('ping-peer-');
+// An accepted ping_peer/spawn_peer result (startHappyServer.ts). `reply`: HAPI will post the answer back here.
+const accepted=new RegExp(String.raw`^(?:Accepted for|queued to|steered to|Spawned) (${uuid})(?: \(resumed\))? \((.*?)\)(?: localId=(ping-peer-[\w-]+)| *(?=;|$))`);
+export const resultText=o=>typeof o==='string'?o:Array.isArray(o)?o.map(b=>b?.text??'').join('\n'):o?.content!==undefined?resultText(o.content):'';
+export function peerCall(name,output){
+ const text=/(ping|spawn)_peer$/.test(name??'')?resultText(output):'',m=accepted.exec(text);
+ return m?{to:m[1],name:m[2],localId:m[3]??null,reply:text.includes('; its reply will be posted here')}:null;
+}
 // Entries for the composer's @ list. Titles have spaces but an @ term cannot, so both are compared without them.
 export function sessionMentions(sessions,term,max=5){
  const flat=v=>v.toLowerCase().replace(/\s+/g,''),wanted=flat(term);

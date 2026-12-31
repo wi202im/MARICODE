@@ -17,7 +17,7 @@ import {renderConversation,renderTool,renderEdit} from './chat-render.mjs';
 import {formatDuration,describeTool,contextUsage,latestAnswer} from './chat-presentation.mjs';
 import {createCommandSuggest} from './composer-commands.mjs';
 import {createFileMentions} from './file-mentions.mjs';
-import {peerMessage,sessionMentions,sessionReference} from './session-links.mjs';
+import {peerMessage,fromPeer,sessionMentions,sessionReference} from './session-links.mjs';
 import {turnAlerts,alertText,sessionWorking} from './turn-alerts.mjs';
 import {createBranchPin} from './branch-pin-ui.mjs';
 import {createFileTabs,fileErrorMessage} from './file-viewer.mjs';
@@ -31,7 +31,7 @@ import {saveDeviceLogin,clearDeviceLogin,restoreDeviceLogin,refreshDeviceLogin,r
 import {renderMarkdown,copyButton} from './markdown.mjs';
 import {agyAccountLabel,draftRunnerLabel,draftAccountView,recentWorkspaceSession,readWorkspaceSession,saveWorkspaceSession,workspaceSelection,sessionProject,draftProjectSelection,displayPreferences,createChatDrafts,moreBelow} from './workspace-entry.mjs';
 import {createReadRecovery,connectionFailure,desktopRelogin} from './reconnect.mjs';
-import {sessionPresentation,workspaceHierarchy,workspaceChrome,inlineDefaultWorkspace,relativeTime,rowStatus} from './workspace.mjs';
+import {sessionPresentation,sessionTitle,workspaceHierarchy,workspaceChrome,inlineDefaultWorkspace,relativeTime,rowStatus} from './workspace.mjs';
 import {createHistory} from './history.mjs';
 import {createGitReview} from './git-review.mjs';
 import {toolViews,requestSnapshot,createPermissionActions,permissionChoices} from './workflow.mjs';
@@ -43,6 +43,7 @@ const navigationIcon=name=>icon({plus:'add',folder:'folder',workspace:'git-branc
 const workspaceLayout=document.body.dataset.layout==='workspace';
 const chatDrafts=createChatDrafts(),questionDrafts=new Map();let permissionRenderKey='';
 function rememberChat(){chatDrafts.save(sessionId,{text:$('prompt').value,note:$('handoff-note').textContent});}
+let delegations={},peerSenders={};
 const sessionCards=new Map(),firstPrompts=new Map();let catalogSerial=0,catalogBusy=false,catalogChecked=null,cardSignature='';
 const collapsedProjects=new Set();
 // Theme is this device's choice (theme-init.js already applied it before paint); tell the Mac app window too.
@@ -335,7 +336,7 @@ function render(){
   renderWorkflow();
   const scroller=$('conversation-history')??$('messages'),nearBottom=scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<90;
   const canFork=workspaceLayout&&session?.metadata?.capabilities?.conversationHistory?.forkAtMessage===true&&session.active&&!session.thinking&&!busy&&!actions?.pending;
-  renderConversation($('messages'),messages,{engine:engineName(session?.metadata?.flavor),session,onFork:canFork?forkAt:null,onDiff:fileTabs?change=>{fileTabs.openDiff(change);if(compactSidebar.matches)workspacePanel('chat');}:null,onGitReview:workspaceLayout?()=>{revealInPanel('git-review');gitReview?.load?.(true);}:null,queued:{ids:queuedIds,busy:queueBusy,steer:canSteerSession(session),onCancel:cancelQueued,onSteer:steerQueued,onInterrupt:canInterruptSession(session)?()=>stopTurn('중지를 요청했습니다. 대기 중인 메시지가 바로 이어서 전달됩니다. 이미 바뀐 파일은 되돌리지 않습니다.'):null,stopping}});finder?.refresh();
+  renderConversation($('messages'),messages,{engine:engineName(session?.metadata?.flavor),session,onFork:canFork?forkAt:null,onDiff:fileTabs?change=>{fileTabs.openDiff(change);if(compactSidebar.matches)workspacePanel('chat');}:null,onGitReview:workspaceLayout?()=>{revealInPanel('git-review');gitReview?.load?.(true);}:null,queued:{ids:queuedIds,busy:queueBusy,steer:canSteerSession(session),onCancel:cancelQueued,onSteer:steerQueued,onInterrupt:canInterruptSession(session)?()=>stopTurn('중지를 요청했습니다. 대기 중인 메시지가 바로 이어서 전달됩니다. 이미 바뀐 파일은 되돌리지 않습니다.'):null,stopping},peers:{titles:sessionTitles(),senders:peerSenders}});finder?.refresh();
   usagePanel?.render(session,$('info-tab')?.getAttribute('aria-expanded')==='true'&&!$('session-info').hidden);
   if(workspaceLayout){const usage=contextUsage(messages),k=v=>v>=1000?Math.round(v/1000)+'K':String(v),el=$('context-usage');
    el.hidden=!usage;el.textContent=usage?`컨텍스트 ${k(usage.used)}${usage.window?` / ${k(usage.window)} · ${Math.round(usage.used/usage.window*100)}%`:''}`:'';
@@ -432,7 +433,7 @@ async function refresh(){
   if(mine!==refreshSerial||authEpoch!==epoch)return false;
   handoffState=h?.state??null;session=s.session;sessionCards.set(sessionId,{snapshot:session,stale:false});const historyReset=history.latest(m);messages=history.messages;
   if(workspaceLayout)$('messages').toggleAttribute('data-empty',!messages.length);
-  if(!history.hasMore&&!firstPrompts.has(sessionId)){const first=messages.map(messageView).find(v=>v?.role==='user'&&v.text?.trim());if(first)firstPrompts.set(sessionId,(peerMessage(first.text)?.text??first.text).trim().replace(/\s+/g,' ').slice(0,80));}
+  if(!history.hasMore&&!firstPrompts.has(sessionId)){const first=messages.map(messageView).find(v=>v?.role==='user'&&v.text?.trim());if(first)firstPrompts.set(sessionId,((fromPeer(first.localId)&&peerMessage(first.text)?.text)||first.text).trim().replace(/\s+/g,' ').slice(0,80));}
   if(confirmedDraft(messages,actions.pending,$('prompt').value.trim())){$('prompt').value='';$('handoff-note').textContent='';attachmentComposer?.clear();}
   if(workspaceLayout&&session?.id===sessionId){
    if(sessionWorking(session)||session.active===false)unseenDone.delete(sessionId);
@@ -552,7 +553,7 @@ async function selectSession(id){
     if(r.sessionId&&r.sessionId!==id)throw Error('재개된 세션 식별자가 바뀌었습니다. 자동 전환하지 않습니다.');
     return r;
   }});
-  const selectedEpoch=epoch;tab(false);render();await openStream(selectedEpoch);
+  const selectedEpoch=epoch;tab(false);render();void loadDelegations();await openStream(selectedEpoch);
   // Opening a conversation means typing next. Touch devices skip it (no surprise keyboard), and focus already in a field stays.
   if(selectedEpoch===epoch&&workspaceLayout&&matchMedia('(pointer:fine)').matches&&!$('prompt').disabled&&!document.activeElement?.closest?.('input,textarea,select,[contenteditable="true"]'))$('prompt').focus({preventScroll:true});
 }
@@ -576,7 +577,7 @@ function clearLogin(message,state='login-needed'){
   sessionTerminalEnabled=false;fileEditEnabled=false;$('terminal-offer')?.remove();attachmentComposer?.clearAll();usagePanel?.clear();questionDrafts.clear();chatDrafts.clear();if($('navigation-dialog'))closeNavigation();
   recovery?.stop();
   saveTabToken(sessionStorage,'',false);clearDeviceLogin(deviceStorage);deviceServerId='';
-  catalogSerial++;sessionCards.clear();firstPrompts.clear();alertSnapshots.clear();unseenDone.clear();catalogChecked=null;cardSignature='';
+  catalogSerial++;delegations={};peerSenders={};sessionCards.clear();firstPrompts.clear();alertSnapshots.clear();unseenDone.clear();catalogChecked=null;cardSignature='';
   epoch++;refreshSerial++;fileSerial++;streamController?.abort();clearTimeout(refreshTimer);refreshTimer=null;token='';session=null;messages=[];connected=false;permissionActions=null;
   if(workspaceLayout){$('account-list').replaceChildren();$('account-host').textContent='연결 상태를 확인해 주세요.';$('account-notice').textContent='';}
   $('workspace').hidden=true;$('login').hidden=false;fileTabs?.clear();$('messages').replaceChildren();$('file-content').textContent='';$('prompt').value='';$('handoff-note').textContent='';attachmentComposer?.clear();showConnection(state);render();notice(message);
@@ -849,10 +850,10 @@ function renderWorkspace(){
  if(empty){$('session-status').textContent='세션 없음';$('host-name').textContent=window.webkit?.messageHandlers?.maricode?'이 Mac':'연결된 컴퓨터';$('execution-target').textContent=$('host-name').textContent;$('project-name').textContent=projectCatalog.find(p=>p.key===selectedProject)?.label??'프로젝트를 추가하세요';}
 
  const query=$('search').value.trim().toLowerCase();
- const cards=trialSessions.map(c=>({config:c,...sessionPresentation({...c,firstPrompt:firstPrompts.get(c.id)},sessionCards.get(c.id)?.snapshot,{stale:sessionCards.get(c.id)?.stale}),selected:c.id===sessionId,unseenDone:unseenDone.has(c.id)&&c.id!==sessionId}));
+ const cards=trialSessions.map(c=>({config:c,...sessionPresentation({...c,firstPrompt:firstPrompts.get(c.id)},sessionCards.get(c.id)?.snapshot,{stale:sessionCards.get(c.id)?.stale}),selected:c.id===sessionId,unseenDone:unseenDone.has(c.id)&&c.id!==sessionId,peer:peerState(c.id)}));
 
  const groups=workspaceHierarchy(projectCatalog,cards);groups.sort((a,b)=>a.label.localeCompare(b.label));
- $('server-summary').textContent=['프로젝트 '+groups.length,projectCatalog.length?'작업공간 '+projectCatalog.length:'','대화 '+trialSessions.length].filter(Boolean).join(' · ');
+ $('server-summary').textContent=['프로젝트 '+groups.length,projectCatalog.length?'작업공간 '+projectCatalog.filter(p=>!p.delegated).length:'','대화 '+trialSessions.length].filter(Boolean).join(' · ');
  $('project-empty').hidden=groups.length>0;
  const signature=JSON.stringify([cards,projectCatalog,selectedProject,query,busy,taskCreating,sidebarDisplay,[...collapsedProjects],!$('new-task-panel').hidden]);
  if(signature!==cardSignature){
@@ -883,8 +884,8 @@ function renderWorkspace(){
     const content=inline?document.createElement('div'):null;
     const {section,children}=inline?{section:content,children:content}:header(w.key,label,w.path,w.cards.length,w.project?.key===selectedProject,onselect,w.project?()=>openNewWorkspace(w.project.key):null,w.label+'에 대화 추가','workspace',w.project?.workspaceId?{kind:'workspace',id:w.project.workspaceId,name:w.label,path:w.path,default:!w.project.parentKey}:null);
     for(const c of matches){
-     const button=document.createElement('button');button.className='task';button.dataset.sessionId=c.config.id;button.title=c.engine+' · '+c.state+' · '+c.config.id;button.setAttribute('aria-current',String(c.selected));button.disabled=busy||taskCreating;
-     const dot=document.createElement('span');const status=rowStatus(c.state,c.unseenDone);dot.className='task-dot'+(status.dot?' '+status.dot:'');
+     const button=document.createElement('button');button.className='task';button.dataset.sessionId=c.config.id;button.title=[c.engine,c.state,...(c.peer?.lines??[]),c.config.project&&c.config.project!==w.path?'워크트리 '+c.config.project:'',c.config.id].filter(Boolean).join(' · ');button.setAttribute('aria-current',String(c.selected));button.disabled=busy||taskCreating;
+     const dot=document.createElement('span');const status=rowStatus(c.state,c.unseenDone,c.peer);dot.className='task-dot'+(status.dot?' '+status.dot:'');
      const text=document.createElement('span'),title=document.createElement('strong'),state=document.createElement('small');const when=relativeTime(c.updatedAt);title.textContent=c.title;state.textContent=c.engine+' · '+status.label+(when?' · '+when:'');text.append(title,state);
      // Pinned: an icon on every row (branches in its tooltip); only the open session spells them out. Orange = the open session is off its branches.
      if(c.config.branchPin){const summary=pinSummary(c.config.branchPin),off=c.selected&&branchPin?.sessionId===c.config.id&&branchPin.offBranch,icon=document.createElement('span');icon.className='task-pin-icon'+(off?' off':'');icon.append(navigationBranch());icon.title=(off?'고정 목록 밖 브랜치에 있습니다 · ':'고정한 브랜치 · ')+summary;icon.setAttribute('aria-label',icon.title);title.prepend(icon);
@@ -999,6 +1000,18 @@ if(workspaceLayout&&window.webkit?.messageHandlers?.maricode){
  };
 }
 if(workspaceLayout){$('pairing-open').onclick=openPairing;$('pairing-new').onclick=()=>pairingAction('issue');$('pairing-cancel').onclick=()=>pairingAction('cancel');$('pairing-close').onclick=()=>$('pairing-dialog').close();}
+const sessionTitles=()=>Object.fromEntries(trialSessions.map(s=>[s.id,sessionTitle({...s,firstPrompt:firstPrompts.get(s.id)},sessionCards.get(s.id)?.snapshot)]));
+function peerState(id){
+ const state=delegations[id];if(!state)return undefined;const titles=sessionTitles(),name=x=>titles[x]??x.slice(0,8);
+ return {...state,lines:[...(state.waiting??[]).map(x=>`‘${name(x)}’의 답변을 기다림`),...(state.from?[`‘${name(state.from)}’가 맡긴 일`]:[])]};
+}
+// Which conversations wait for or work on another one's request. Extra information only: a failed read keeps the last answer.
+async function loadDelegations(){
+ if(!workspaceLayout||!token)return;const usedToken=token,id=sessionId;
+ try{const r=await api('/api/delegations'+(id?'?session='+encodeURIComponent(id):''));if(usedToken!==token)return;
+  delegations=r.states??{};const known=JSON.stringify(peerSenders);peerSenders={...peerSenders,...r.senders};
+  if(id===sessionId&&session&&JSON.stringify(peerSenders)!==known)render();else renderWorkspace();}catch{}
+}
 async function refreshCatalog(){
  if(!workspaceLayout||!token||catalogBusy)return;
  const mine=++catalogSerial,usedToken=token;catalogBusy=true;renderWorkspace();
@@ -1020,6 +1033,9 @@ async function refreshCatalog(){
   if(alertSnapshots.size)showTurnAlerts(turnAlerts(alertSnapshots,snapshots,{selectedId:sessionId,visible:!document.hidden}));
   alertSnapshots=snapshots;
   catalogChecked=new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
+  void loadDelegations();
+  // A worktree made for a delegated conversation joins the project list while the app is open.
+  if(projectCatalog.length&&trialSessions.some(s=>s.workspaceId&&!projectCatalog.some(p=>p.workspaceId===s.workspaceId))){projectCatalog=(await api('/api/projects')).projects;cardSignature='';}
  }catch(e){if(mine===catalogSerial&&usedToken===token){sessionCards.forEach(c=>c.stale=true);notice(e.message);}}
  finally{catalogBusy=false;renderWorkspace();}
 }
@@ -1164,7 +1180,7 @@ function renderDraftLocations(){
  const options=roots.map(p=>{const o=document.createElement('option');o.value=rootId(p);o.textContent=p.projectLabel??p.label;return o;});
  if(!chosen){const o=document.createElement('option');o.value='';o.disabled=true;o.textContent='프로젝트를 선택하세요';options.unshift(o);}
  $('task-project-select').replaceChildren(...options);$('task-project-select').value=chosen?rootId(chosen):'';
- const workspaces=chosen?projectCatalog.filter(p=>rootId(p)===rootId(chosen)):[];
+ const workspaces=chosen?projectCatalog.filter(p=>rootId(p)===rootId(chosen)&&(!p.delegated||p===chosen)):[];
  $('task-workspace-select').replaceChildren(...workspaces.map(p=>{const o=document.createElement('option');o.value=p.key;o.textContent=p.workspaceLabel??(p.parentKey?p.label:'기본 작업공간');return o;}));
  $('task-workspace-select').value=chosen?.key??'';
  $('draft-workspace-field').hidden=workspaces.length<=1;
@@ -1524,7 +1540,7 @@ if(workspaceLayout){
   {group:'동작',label:'대화 목록 새로고침',keywords:'refresh',run:click('refresh-list')},
   ...(pairingEnabled?[{group:'동작',label:'다른 기기 연결',keywords:'pair qr 연결 코드 원격 remote 기기 주소 https',run:()=>openPairing()}]:[]),
   // Conversations that need the user come first: approval, then finished-unseen, then working.
-  ...trialSessions.map(s=>({s,status:rowStatus(sessionPresentation(s,sessionCards.get(s.id)?.snapshot).state,unseenDone.has(s.id)&&s.id!==sessionId)})).sort((a,b)=>paletteRank(a.status)-paletteRank(b.status))
+  ...trialSessions.map(s=>({s,status:rowStatus(sessionPresentation(s,sessionCards.get(s.id)?.snapshot).state,unseenDone.has(s.id)&&s.id!==sessionId,peerState(s.id))})).sort((a,b)=>paletteRank(a.status)-paletteRank(b.status))
    .map(({s,status})=>({group:'대화',label:s.displayName??s.label,detail:[s.agent?engineName(s.agent):'',status.label,s.projectLabel].filter(Boolean).join(' · '),run:()=>selectSession(s.id).catch(e=>notice(e.message))})),
   ...shortcuts.map(([k,l])=>({group:'단축키',label:l,hint:k,keywords:'shortcut 단축키',run:()=>{}}))]});
  // Shortcuts only open existing UI; IME composition and modifier-less keys are left alone.

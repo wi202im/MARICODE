@@ -17,19 +17,22 @@ export function permissionDecision(engine,request,action,scope='once'){
  if(scope==='once')return {decision:'approved'};
  return engine==='claude'?{decision:'approved',allowTools:[request.tool==='Bash'?`Bash(${request.arguments.command})`:request.tool]}:{decision:'approved_for_session'};
 }
+// Tool calls ({id,name,input}) and results ({id,output,error}) in one message, for every engine's format.
+export function toolEvents(m){
+ if(m.content?.role!=='agent')return [];const d=m.content?.content?.data,out=[];
+ const call=(id,name,input)=>{if(id)out.push({id,name:name??'',input});},result=(id,output,error)=>{if(id)out.push({id,output,error});};
+ if(d?.type==='tool-call')call(d.callId,d.name,d.input);
+ if(d?.type==='tool-call-result')result(d.callId,d.output,d.is_error===true||d.output?.is_error===true||d.output?.status==='failed'||(typeof d.output?.exit_code==='number'&&d.output.exit_code!==0));
+ if(m.content?.content?.type==='output'&&Array.isArray(d?.message?.content))for(const b of d.message.content){
+  if(b.type==='tool_use')call(b.id,b.name,b.input);
+  if(b.type==='tool_result')result(b.tool_use_id,b.content,b.is_error===true);
+ }
+ return out;
+}
 export function toolViews(messages){
  const cards=new Map();
- const call=(id,name,input)=>{if(id)cards.set(id,{...cards.get(id),id,name,input,state:cards.get(id)?.state??'waiting'});};
- const result=(id,output,error)=>{if(id)cards.set(id,{...cards.get(id),id,output,state:error?'error':'result'});};
- for(const m of messages){
-  if(m.content?.role!=='agent')continue;const d=m.content?.content?.data;
-  if(d?.type==='tool-call')call(d.callId,d.name,d.input);
-  if(d?.type==='tool-call-result')result(d.callId,d.output,d.is_error===true||d.output?.is_error===true||d.output?.status==='failed'||(typeof d.output?.exit_code==='number'&&d.output.exit_code!==0));
-  if(m.content?.content?.type==='output'&&Array.isArray(d?.message?.content))for(const b of d.message.content){
-   if(b.type==='tool_use')call(b.id,b.name,b.input);
-   if(b.type==='tool_result')result(b.tool_use_id,b.content,b.is_error===true);
-  }
- }
+ for(const e of messages.flatMap(toolEvents)){const known=cards.get(e.id);
+  cards.set(e.id,'name' in e?{...known,id:e.id,name:e.name,input:e.input,state:known?.state??'waiting'}:{...known,id:e.id,output:e.output,state:e.error?'error':'result'});}
  return [...cards.values()];
 }
 export function createPermissionActions({post,save,pending=null}){

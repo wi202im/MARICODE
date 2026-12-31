@@ -200,6 +200,40 @@ test('navigation management authenticates, scopes sessions and blocks removal of
  await service.manage('Bearer synthetic',{kind:'session',id:sid,action:'remove'});assert.equal((await service.workspace('Bearer synthetic'))[0].hidden,true);
 });
 
+// AI peer tools look sessions up by the Hub's name, so a name given in Maricode has to reach the Hub.
+test('a name given in Maricode is copied to the Hub once, and a failed copy never hides the list',async t=>{
+ const {createServer}=await import('node:http'),{projectRegistry}=await import('./project-registry.mjs');
+ const root=await mkdtemp(join(tmpdir(),'maricode-names-')),source=join(root,'source'),directory=join(root,'runner');await mkdir(source);await mkdir(join(directory,'runner-home'),{recursive:true});
+ const projectsPath=join(root,'projects'),registry=projectRegistry(projectsPath),project=await registry.add(source),accountConfig=join(root,'account');
+ await writeFile(accountConfig,JSON.stringify({cwd:project.path}));await writeFile(join(directory,'prepared.json'),JSON.stringify({cwd:project.path}));await writeFile(join(directory,'runner-home/settings.json'),'{"machineId":"own"}');
+ const [named,plain,locked]=['11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222','33333333-3333-4333-8333-333333333333'],patches=[];
+ const metadata={machineId:'own',path:project.path,flavor:'claude'};
+ const hub=createServer(async(req,res)=>{let raw='';for await(const p of req)raw+=p;
+  if(req.method==='PATCH'){patches.push([req.url,req.headers.authorization,JSON.parse(raw)]);res.writeHead(500).end('{}');return;}
+  res.end(JSON.stringify({sessions:[{id:named,metadata:{...metadata,name:'AI가 지은 제목'}},{id:plain,metadata},{id:locked,metadata:{...metadata,name:'이미 같은 이름',titleLocked:true}}]}));});
+ await new Promise(r=>hub.listen(0,'127.0.0.1',r));t.after(()=>{hub.closeAllConnections();hub.close();return rm(root,{recursive:true,force:true});});
+ const service=createRunnerSetup({directory,projectsPath,accountConfig,binary:'/bin/echo',tokenFile:join(root,'token'),hubUrl:`http://127.0.0.1:${hub.address().port}`});
+ await registry.edit({kind:'session',id:named,action:'rename',name:'사무실 청소'});await registry.edit({kind:'session',id:locked,action:'rename',name:'이미 같은 이름'});
+ for(let i=0;i<3;i++)assert.equal((await service.workspace('Bearer synthetic')).length,3);
+ for(let i=0;i<50&&!patches.length;i++)await new Promise(r=>setTimeout(r,10));
+ assert.deepEqual(patches,[['/api/sessions/'+named,'Bearer synthetic',{name:'사무실 청소',titleLocked:true}]]);
+});
+
+test('a worktree HAPI made beside a registered project becomes visible; look-alikes and removed ones do not',async t=>{
+ const {createServer}=await import('node:http'),{projectRegistry}=await import('./project-registry.mjs'),{realpath}=await import('node:fs/promises');
+ const root=await realpath(await mkdtemp(join(tmpdir(),'maricode-adopt-'))),source=join(root,'shop'),made=join(root,'shop-worktrees','fix'),elsewhere=join(root,'other','fix'),directory=join(root,'runner');
+ for(const d of [source,made,elsewhere,join(directory,'runner-home')])await mkdir(d,{recursive:true});
+ const projectsPath=join(root,'projects'),registry=projectRegistry(projectsPath),project=await registry.add(source),accountConfig=join(root,'account'),id=n=>`${n}1111111-1111-4111-8111-111111111111`;
+ await writeFile(accountConfig,JSON.stringify({cwd:source}));await writeFile(join(directory,'prepared.json'),JSON.stringify({cwd:source}));await writeFile(join(directory,'runner-home/settings.json'),'{"machineId":"own"}');
+ const session=(n,path,machineId='own')=>({id:id(n),active:false,metadata:{machineId,path,flavor:'claude',worktree:{basePath:source,worktreePath:path,branch:'hapi-fix',name:'fix'}}});
+ const hub=createServer((req,res)=>res.end(JSON.stringify({sessions:[session(1,made),session(2,elsewhere),session(3,join(root,'shop-worktrees','gone')),session(4,made,'another-mac')]})));
+ await new Promise(r=>hub.listen(0,'127.0.0.1',r));t.after(()=>{hub.closeAllConnections();hub.close();return rm(root,{recursive:true,force:true});});
+ const service=createRunnerSetup({directory,projectsPath,accountConfig,binary:'/bin/echo',tokenFile:join(root,'token'),hubUrl:`http://127.0.0.1:${hub.address().port}`});
+ const rows=await service.workspace('Bearer synthetic');assert.deepEqual(rows.map(r=>r.id),[id(1)]);assert.equal(rows[0].project,made);assert.equal(rows[0].projectLabel,'shop');
+ const row=(await service.projects('Bearer synthetic')).find(p=>p.path===made);assert.equal(row.parentKey,project.id);assert.equal(row.delegated,true);
+ await registry.edit({kind:'workspace',id:row.workspaceId,action:'remove'});assert.deepEqual(await service.workspace('Bearer synthetic'),[]);
+});
+
 test('missing unrelated project does not hide healthy projects or sessions',async t=>{
  const {createServer}=await import('node:http'),{projectRegistry}=await import('./project-registry.mjs');
  const root=await mkdtemp(join(tmpdir(),'maricode-missing-'));const directory=join(root,'runner'),source=join(root,'healthy'),missing=join(root,'missing');

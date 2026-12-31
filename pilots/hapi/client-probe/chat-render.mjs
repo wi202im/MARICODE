@@ -1,7 +1,7 @@
 import {icon} from './icons.mjs';
 import {chatTimeline,describeTool,editPreview,formatDuration} from './chat-presentation.mjs';
 import {renderMarkdown,copyButton,sessionLink} from './markdown.mjs';
-import {peerMessage,sessionParts} from './session-links.mjs';
+import {peerMessage,fromPeer,sessionParts} from './session-links.mjs';
 import {formatSize,sentPreview} from './attachments.mjs';
 import {limitText} from './usage-limits.mjs';
 const node=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
@@ -38,8 +38,8 @@ function forkButton(localId,onFork){
  b.onclick=()=>{if(armedFork!==localId){armedFork=localId;clearTimeout(armedTimer);armedTimer=setTimeout(()=>{armedFork=null;},8000);b.textContent='새 대화로 분기 확인 · 원래 대화·파일은 그대로';return;}armedFork=null;onFork(localId);};
  return b;
 }
-export function renderConversation(container,messages,{engine,session,onFork,queued,onDiff,onGitReview}={}){
- const signature=JSON.stringify([session?.id,engine,messages,session?.agentState?.completedRequests,!!onFork,armedFork,[...(queued?.ids??[])],[...(queued?.busy??[])],!!queued?.steer,!!queued?.onInterrupt,!!queued?.stopping]);
+export function renderConversation(container,messages,{engine,session,onFork,queued,onDiff,onGitReview,peers}={}){
+ const signature=JSON.stringify([session?.id,engine,messages,peers,session?.agentState?.completedRequests,!!onFork,armedFork,[...(queued?.ids??[])],[...(queued?.busy??[])],!!queued?.steer,!!queued?.onInterrupt,!!queued?.stopping]);
  if(rendered.get(container)===signature)return;rendered.set(container,signature);
  const opened=new Set([...container.querySelectorAll('details[open]')].map(e=>e.dataset.key??e.dataset.callId));
  // Activity groups open on their own while a step runs and close when done, unless the person toggled them.
@@ -47,11 +47,22 @@ export function renderConversation(container,messages,{engine,session,onFork,que
  const rel=(text,root)=>root&&text.startsWith(root+'/')?text.slice(root.length+1):text;
  // Rows that look the same keep their element, so a new message neither rebuilds a long conversation nor drops a text selection.
  const before=rowNodes.get(container)??new Map(),after=new Map(),base=JSON.stringify([session?.id,engine,session?.metadata?.path]);
+ // `peers`: current titles by conversation id, and which conversation sent a delivered request (HAPI does not say).
+ const titleOf=(id,known)=>peers?.titles?.[id]??known,peerOf=row=>{
+  if(row.kind==='delegation')return {...row,id:row.to,title:titleOf(row.to,row.name)};
+  if(row.view?.role!=='user'||row.parent||!fromPeer(row.localId))return null;
+  const peer=peerMessage(row.view.text)??{kind:'request',id:peers?.senders?.[row.localId]??null,title:'',text:row.view.text};return {...peer,title:titleOf(peer.id,peer.title)};
+ };
  const nodes=chatTimeline(messages).map(row=>{
-  const look=base+JSON.stringify([row,row.view?.role==='user'?[!!onFork,armedFork===row.localId,queued?.ids?.has(row.key),queued?.busy?.has(row.key),!!queued?.steer,!!queued?.onInterrupt,!!queued?.stopping]:0,row.attachments?.map(a=>!!sentPreview(a))]);
+  const look=base+JSON.stringify([row,peerOf(row),row.view?.role==='user'?[!!onFork,armedFork===row.localId,queued?.ids?.has(row.key),queued?.busy?.has(row.key),!!queued?.steer,!!queued?.onInterrupt,!!queued?.stopping]:0,row.attachments?.map(a=>!!sentPreview(a))]);
   const element=before.get(look)?.shift()??build(row);after.set(look,[...(after.get(look)??[]),element]);return element;
  });
  rowNodes.set(container,after);
+ function stamp(label,at){if(Number.isFinite(at)){const time=node('time','',new Date(at).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}));time.title=new Date(at).toLocaleString('ko-KR');label.append(time);}}
+ function byline(peer,relation,at){
+  const label=node('small','message-byline'),from=node('span','',peer.id||peer.title?' 대화'+relation:'다른 대화'+relation);
+  if(peer.id)from.prepend(sessionLink(peer.id,peer.title||peer.id.slice(0,8)));else if(peer.title)from.prepend(node('strong','',peer.title));label.append(from);stamp(label,at);return label;
+ }
  function build(row){
   if(row.kind==='command'){const box=node('section','cli-output'+(row.error?' error':''));box.append(node('small','',row.error?'Claude Code 명령 오류':'Claude Code 명령 결과'),node('pre','',row.text),copyButton(row.text,'명령 결과 복사'));return box;}
   if(row.kind==='duration')return node('p','turn-duration',row.text);
@@ -76,10 +87,14 @@ export function renderConversation(container,messages,{engine,session,onFork,que
    const heading=node('summary');heading.onclick=()=>{group.dataset.manual='';};heading.append(node('span','activity-dot '+(waiting?'waiting':failed?'error':'result')),node('span','activity-title',`${row.parent?'하위 작업 · ':''}${title}`),node('span','activity-summary',waiting?`${row.tools.length-waiting}/${row.tools.length}단계`:failed?`${failed}건 실패`:''));group.append(heading);
    for(const tool of row.tools)group.append(renderTool(tool,opened.has(tool.id),session?.metadata?.path));return group;
   }
-  const peer=row.view.role==='user'&&!row.parent?peerMessage(row.view.text):null,body=peer?.text??row.view.text;
-  const el=node('div',`bubble ${peer?'peer-message':row.view.role}${row.parent?' child-message':''}`),label=node('small','message-byline',peer?'':row.view.role==='user'?'나':row.parent?'하위 에이전트':engine??'에이전트');
-  if(peer){const from=node('span','',peer.kind==='request'?' 대화가 맡긴 작업':peer.kind==='reply'?' 대화의 답변':' 대화에 맡긴 작업');from.prepend(sessionLink(peer.id,peer.title));label.append(from);}
-  if(Number.isFinite(row.at)){const time=node('time','',new Date(row.at).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}));time.title=new Date(row.at).toLocaleString('ko-KR');label.append(time);}
+  const peer=peerOf(row);
+  if(row.kind==='delegation'){
+   const el=node('div','bubble peer-message sent'+(row.error?' error':'')+(row.parent?' child-message':'')),label=byline(peer,row.error?'에 맡기지 못했거나 전달을 확인하지 못했습니다':'에 맡김',row.at);
+   el.append(label);if(row.error)el.append(node('p','peer-error',row.error));if(row.text)el.append(renderMarkdown(row.text),copyButton(row.text,'맡긴 내용 복사'));return el;
+  }
+  const body=peer?.text??row.view.text;
+  const el=node('div',`bubble ${peer?'peer-message':row.view.role}${row.parent?' child-message':''}`),label=peer?byline(peer,peer.kind==='request'?'가 맡긴 작업':peer.kind==='reply'?'의 답변':'에 맡긴 작업',row.at):node('small','message-byline',row.view.role==='user'?'나':row.parent?'하위 에이전트':engine??'에이전트');
+  if(!peer)stamp(label,row.at);
   if(peer||row.view.role==='agent')el.append(label,renderMarkdown(body));
   else{const own=node('span');own.append(...sessionParts(body).map(p=>typeof p==='string'?p:sessionLink(p.id,p.title)));el.append(label,own);}
   if(Array.isArray(row.attachments))for(const a of row.attachments){

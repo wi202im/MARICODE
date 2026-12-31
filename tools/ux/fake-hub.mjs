@@ -61,6 +61,7 @@ export async function startFakeHub({project,port=0}){
   try{
    if(u.pathname==='/api/auth')return send({token:'ux-token'});
    if(u.pathname==='/api/events'){res.writeHead(200,{'Content-Type':'text/event-stream'});res.write(': ok\n\n');return;}
+   if(u.pathname==='/api/sessions')return send({sessions:sessionList.map(s=>session(s.id))});
    let m=/^\/api\/sessions\/([^/]+)(\/.*)?$/.exec(u.pathname);if(!m)return send({});
    const [,id,rest='']=m;
    if(req.method==='GET'&&(!rest||rest==='/messages')){if(globalThis.uxSlowReads)await new Promise(r=>setTimeout(r,globalThis.uxSlowReads));if(globalThis.uxFailReads===id){res.statusCode=503;return send({});}}

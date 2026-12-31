@@ -21,6 +21,8 @@ import {createVoiceUpdates} from './voice-updates.mjs';
 import {createVoiceService} from './voice-server.mjs';
 import {readBody} from './request-body.mjs';
 import {createHandoffs} from './handoff.mjs';
+import {createDelegations} from './delegations.mjs';
+import {sessionParts} from './session-links.mjs';
 import { readFile,realpath } from 'node:fs/promises';
 import {join,dirname,basename} from 'node:path';
 import { Readable } from 'node:stream';
@@ -75,6 +77,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
   // Keep only the latest 100 confirmed responses. A compact key remains for the
   // server lifetime so eviction or a lost receipt can never repeat a Hub write.
   const seenUploads=new Set(),uploads=new Map(),fileLinks=createFileLinks();
+  const delegations=createDelegations({hubUrl:upstream,file:environmentPath&&join(dirname(environmentPath),'peer-links.json')});
   const target=new URL(upstream),decisions=new Set(),archives=new Set(),sessionMutations=new Set(),settingLocks=new Set(),handoffs=handoffTarget?createHandoffs(handoffTarget):null;
   if(!['127.0.0.1','localhost'].includes(target.hostname)||target.protocol!=='http:')throw Error('Loopback Hub required');
   if(taskTarget&&(!handoffTarget||taskTarget.machineId!==handoffTarget.machineId))throw Error('Task target must use the configured machine');
@@ -330,10 +333,17 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
       if(runnerWorkspace){
         if(!runnerService.target&&/^\/api\/sessions\/[^/]+\/(file|file-link|directory|files)$/.test(u.pathname)){res.writeHead(403).end();return;}
         available=[];
-        if(u.pathname==='/config'||u.pathname.startsWith('/api/sessions/')||u.pathname==='/api/events'){
+        if(['/config','/api/events','/api/delegations'].includes(u.pathname)||u.pathname.startsWith('/api/sessions/')){
           if(!req.headers.authorization?.startsWith('Bearer ')){res.writeHead(401).end();return;}
           try{available=await runnerService.workspace(req.headers.authorization);}catch(error){res.writeHead([401,403].includes(error.status)?error.status:503).end();return;}
         }
+      }
+      if(u.pathname==='/api/delegations'){
+        if(req.method!=='GET'||[...u.searchParams.keys()].some(k=>k!=='session')){res.writeHead(405).end();return;}
+        if(!req.headers.authorization?.startsWith('Bearer ')){res.writeHead(401).end();return;}
+        try{const result=await delegations.read(req.headers.authorization,available.filter(s=>!s.hidden).map(s=>s.id),u.searchParams.get('session'));res.setHeader('Content-Type','application/json');res.end(JSON.stringify(result));}
+        catch(error){res.writeHead([401,403].includes(error.status)?error.status:503).end();}
+        return;
       }
       const importHistory=/^\/api\/sessions\/([a-f0-9-]{36})\/import-history$/.exec(u.pathname);
       if(importHistory&&runnerService?.claudeImportHistory){
@@ -676,6 +686,25 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
           return;
         }
       }
+      // The folder's own Runner has to be up before HAPI can resume a conversation there.
+      const prepareSession=async(id,m)=>{
+        if(m.flavor==='agy'&&accountsService&&(await accountsService.status('agy')).state!=='connected')throw Error('Confirm Gemini CLI connection');
+        const project=(await runnerService.projects(req.headers.authorization)).find(p=>p.path===m.path&&p.available!==false);
+        if(!project)throw Error('Project unavailable');
+        await runnerService.ready(req.headers.authorization,project.key,m.flavor,{session:id});
+      };
+      // Naming or citing an ended conversation usually means handing it work, which HAPI can wake only on a running Runner.
+      // Starts no AI session, never delays or fails the message; if it cannot be prepared the AI reports the failed handover.
+      if(runnerWorkspace&&runnerService.ready&&runnerService.projects&&req.method==='POST'&&/^\/api\/sessions\/[^/]+\/messages$/.test(u.pathname)){
+        let text;try{text=JSON.parse(body.toString()).text;}catch{}
+        const flat=v=>String(v??'').replace(/\s+/g,''),said=flat(text),cited=new Set(typeof text==='string'?sessionParts(text).flatMap(p=>p.id??[]):[]);
+        const named=s=>{const title=flat(s.displayName??s.label);return title.length>2&&said.includes(title);};
+        for(const row of available.filter(s=>!s.hidden&&(cited.has(s.id)||named(s))))void(async()=>{
+          const check=await fetch(new URL(`/api/sessions/${row.id}`,target),{headers,signal:AbortSignal.timeout(15000),redirect:'error'});
+          const s=check.ok?(await check.json()).session:null;
+          if(s?.active===false&&s.metadata?.path===row.project&&engines.includes(s.metadata.flavor))await prepareSession(row.id,s.metadata);
+        })().catch(()=>{});
+      }
       let resumeSource;
       if(runnerWorkspace&&runnerService.ready&&runnerService.projects&&req.method==='POST'&&u.pathname.endsWith('/resume')){
         // A user's explicit resume includes preparing its existing execution
@@ -687,11 +716,8 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
           if(!check.ok)throw Error('Session unavailable');
           const current=(await check.json()).session,m=current?.metadata;
           if(!current||current.active||m?.path!==row?.project||!engines.includes(m?.flavor))throw Error('Session changed');
-          if(m.flavor==='agy'&&accountsService&&(await accountsService.status('agy')).state!=='connected')throw Error('Confirm Gemini CLI connection');
           resumeSource={...current,id};
-          const project=(await runnerService.projects(req.headers.authorization)).find(p=>p.path===m.path&&p.available!==false);
-          if(!project)throw Error('Project unavailable');
-          await runnerService.ready(req.headers.authorization,project.key,m.flavor,{session:id});
+          await prepareSession(id,m);
           for(let attempt=0;attempt<40;attempt++){
             if((await runnerService.status({session:id})).workspaceAvailable)break;
             if(attempt===39)throw Error('Runner unavailable');

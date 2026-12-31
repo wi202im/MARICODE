@@ -55,10 +55,17 @@ export function workspaceChrome({session,connected,history,loadingHistory=false,
 export function workspaceHierarchy(projects,cards){
  const result=new Map();
  for(const group of projectTree(projects,cards)){
-  const row=group.project,root=row?projects.find(p=>p.key===(row.projectId??row.parentKey??row.key)):null;
+  const row=group.project;if(row?.delegated)continue;
+  const root=row?projects.find(p=>p.key===(row.projectId??row.parentKey??row.key)):null;
   const key=row?'project:'+(row.projectId??row.parentKey??row.key):'observed:'+group.key;
   if(!result.has(key))result.set(key,{key,label:row?.projectLabel??root?.label??group.label,path:root?.path??group.path,project:root??row,workspaces:[]});
   result.get(key).workspaces.push({...group,label:row?.workspaceLabel??(row?.parentKey?row.label:'기본 작업공간'),kind:row?.worktree?'worktree':'directory'});
+ }
+ // A worktree HAPI made for a delegated conversation is where that conversation runs, not a place the person set up:
+ // its conversations are listed with the project's own ones.
+ for(const group of projectTree(projects,cards).filter(g=>g.project?.delegated&&g.cards.length)){
+  const base=group.project.projectId??group.project.parentKey,target=result.get('project:'+base)?.workspaces.find(w=>w.project.key===base);
+  target?.cards.push(...group.cards);
  }
  return [...result.values()];
 }
@@ -76,9 +83,11 @@ export function relativeTime(at,now=Date.now()){
  const d=new Date(t);return (d.getFullYear()!==new Date(now).getFullYear()?d.getFullYear()+'년 ':'')+`${d.getMonth()+1}월 ${d.getDate()}일`;
 }
 // Sidebar row status, most urgent first (as t3code): approval, working, then a finished turn not yet opened.
-export function rowStatus(state,unseenDone){
+// `peer` (delegations.mjs): working on another conversation's request, or idle until the one it asked answers.
+export function rowStatus(state,unseenDone,peer){
  if(state==='승인 필요')return {label:state,dot:'amber'};
- if(state==='작업 중')return {label:state,dot:'working'};
+ if(state==='작업 중')return {label:peer?.task?'맡은 일 작업 중':state,dot:'working'};
+ if(state==='입력 대기'&&peer?.waiting)return {label:'답변 기다리는 중',dot:'waiting'};
  if(state==='입력 대기'&&unseenDone)return {label:'작업 완료',dot:'done'};
  return {label:state,dot:state==='실행 종료'?'ended':''};
 }
