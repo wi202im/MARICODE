@@ -19,6 +19,7 @@ import {listDirectory,readProjectFile,saveProjectFile} from './local-files.mjs';
 import {projectChoices,selectProject} from './projects.mjs';
 import {createVoiceUpdates} from './voice-updates.mjs';
 import {createVoiceService} from './voice-server.mjs';
+import {readBody} from './request-body.mjs';
 import {createHandoffs} from './handoff.mjs';
 import { readFile,realpath } from 'node:fs/promises';
 import {join,dirname,basename} from 'node:path';
@@ -57,12 +58,6 @@ export function allowedRoute(method,url,sessionId) {
   // Queued (not yet delivered) messages: cancel, or steer into the running turn. HAPI refuses delivered ones.
   if(p!==base+'/messages/queued-state'&&/^\/messages\/[A-Za-z0-9_-]{1,80}(\/steer)?$/.test(p.slice(base.length))&&p.startsWith(base+'/messages/')&&!url.search)return p.endsWith('/steer')?method==='POST':method==='DELETE';
   return method==='POST'&&['/messages','/messages/queued-state','/resume','/archive','/upload','/fork','/abort'].some(x=>p===base+x);
-}
-// Text of a small request. Answers 413 itself and returns null when it is over the byte limit.
-async function readBody(req,res,limit){
-  const parts=[];let length=0;
-  for await(const part of req){length+=part.length;if(length>limit){res.writeHead(413).end();return null;}parts.push(part);}
-  return Buffer.concat(parts).toString();
 }
 export function createServer({cleanStart=false,appReset=null,pairing,deviceLogins,desktopAccess,upstream,sessionId,sessions=[{id:sessionId,label:"Codex 시험"}],origins=[],voiceUpdates,voiceFactory,voiceIdleMs,handoffTarget,taskTarget,accountConfig,accountCandidates={},environmentPath,runnerConfig,runnerService=runnerConfig?createRunnerSetup(runnerConfig):null,registrationService=accountConfig?createAccountRegistration(accountConfig,accountCandidates):null,accountsService=accountConfig?createAccounts(accountConfig):null,usageService=accountConfig?createUsageLimits(accountConfig):null,setupKey=randomBytes(32).toString('hex')}) {
   if(runnerConfig&&(runnerConfig.accountConfig!==accountConfig||new URL(runnerConfig.hubUrl).origin!==new URL(upstream).origin))throw Error('Runner must use the displayed account configuration and Hub');
@@ -405,7 +400,6 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
         if(name==='workspace/index.html'){
           const machineSetup=!!environment&&isLocal&&(!req.headers.origin||req.headers.origin===`http://${host}`)&&!req.headers.forwarded&&!Object.keys(req.headers).some(k=>k.startsWith('x-forwarded-'));
           asset=asset.toString();
-          if(environment&&!localImport)asset=asset.replace('<body ','<body data-remote-voice="true" ');
           if(machineSetup)asset=asset.replace('<body ','<body data-machine-setup="true" ');
           else asset=asset.replace(/<a\b[^>]*href="\/setup"[^>]*>[\s\S]*?<\/a>/g,'').replace(/<p>\s*<\/p>/g,'');
         }

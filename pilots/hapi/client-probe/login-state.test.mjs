@@ -9,6 +9,7 @@ test('a login window that was closed hard no longer counts as pending; a live or
  assert.equal(await loginPhase(lock),null);assert.equal(loginPending(null),false);
  await put({phase:'running',pid:4242});
  assert.equal(await loginPhase(lock,{alive:()=>true}),'running');assert.equal(await loginPhase(lock,{alive:()=>false}),'finished');
+ assert.equal(await loginPhase(lock,{alive:()=>true,now:()=>Date.now()+day+60000}),'failed','after a day the number may belong to another program');
  await put({phase:'opening',at});
  assert.equal(await loginPhase(lock,{now:()=>at+59000}),'opening');assert.equal(await loginPhase(lock,{now:()=>at+61000}),'failed');
  // Records from older versions carry no process or time: only a day without change settles them.

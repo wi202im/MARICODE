@@ -1,13 +1,11 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {createVoiceEngine} from './voice-engine.mjs';
 import {validCommand} from './voice-command.mjs';
+import {readBody} from './request-body.mjs';
 
-async function jsonBody(req,limit){
- req.setEncoding('utf8');
- let data='';
- for await(const part of req){data+=part;if(data.length>limit)return null;}
+async function jsonBody(req,res,limit){
  try{
-  const obj=JSON.parse(data);
+  const obj=JSON.parse(await readBody(req,res,limit));
   return obj&&typeof obj==='object'&&!Array.isArray(obj)?obj:null;
  }catch{return null;}
 }
@@ -60,7 +58,8 @@ export function createVoiceService(updates,accountConfig,factory=provider=>creat
   res.once('close',()=>{clearTimeout(timer);p.watchers.delete(finish);});
  }
  async function setup(req,res,allowed){
-  const before=activation,b=await jsonBody(req,512);
+  const before=activation,b=await jsonBody(req,res,512);
+  if(res.headersSent)return;
   res.setHeader('Content-Type','application/json');
   const reply=(code,reason)=>res.writeHead(code).end(JSON.stringify({...status(),reason}));
   if(!b)return reply(400,'format');
@@ -102,7 +101,8 @@ export function createVoiceService(updates,accountConfig,factory=provider=>creat
   }
   if(req.method!=='POST'||url.search){res.writeHead(405).end();return;}
   const before=activation;
-  const b=await jsonBody(req,path==='/api/voice/turn'?26000:512);
+  const b=await jsonBody(req,res,path==='/api/voice/turn'?26000:512);
+  if(res.headersSent)return;
   if(!b){res.writeHead(400).end();return;}
   if(!await authorize()||res.destroyed)return;
   res.setHeader('Content-Type','application/json');

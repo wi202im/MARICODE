@@ -41,3 +41,13 @@ test('links handed to remote devices can be withdrawn without breaking this Mac'
  links.dropRemote();
  assert.equal((await get(mine)).status,200);assert.equal((await get(theirs)).status,404);
 });
+test('withdrawing remote links also cuts a file still being sent, but not one playing on this Mac',async t=>{
+ const dir=await realpath(await mkdtemp(join(tmpdir(),'stream-')));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const file=join(dir,'a.mp4'),size=20e6;await writeFile(file,Buffer.alloc(size));
+ const links=createFileLinks(),get=await serve(t,links);
+ const begin=async remote=>{const reader=(await get(await links.issue(file,remote))).body.getReader();let n=(await reader.read()).value.length;return async()=>{for(;;){const x=await reader.read();if(x.done)return n;n+=x.value.length;}};};
+ const mine=await begin(false),theirs=await begin(true);
+ links.dropRemote();
+ const [cut,whole]=await Promise.allSettled([theirs(),mine()]);
+ assert.equal(cut.status,'rejected');assert.equal(whole.value,size);
+});

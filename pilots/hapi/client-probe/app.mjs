@@ -14,7 +14,7 @@ import {createUsagePanel} from './usage-panel.mjs';
 import {readTheme,applyTheme,setTheme} from './theme.mjs';
 import {createNotice} from './notice.mjs';
 import {renderConversation,renderTool,renderEdit} from './chat-render.mjs';
-import {formatDuration,describeTool,contextUsage} from './chat-presentation.mjs';
+import {formatDuration,describeTool,contextUsage,latestAnswer} from './chat-presentation.mjs';
 import {createCommandSuggest} from './composer-commands.mjs';
 import {createFileMentions} from './file-mentions.mjs';
 import {turnAlerts,alertText,sessionWorking} from './turn-alerts.mjs';
@@ -168,8 +168,7 @@ if(workspaceLayout){
       return;
     }
     if(action==='result'){
-      const reply=messages.map(messageView).findLast(m=>m?.role==='agent'&&m.text);
-      return {title:$('title').textContent,text:reply?.text??'현재 이력에 표시할 답변이 없습니다.'};
+      return {title:$('title').textContent,text:latestAnswer(messages)??'현재 이력에 표시할 답변이 없습니다.'};
     }
     if(action==='draft'){
       const prompt=$('prompt');

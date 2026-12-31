@@ -199,3 +199,10 @@ test('local use needs no remote role, revoking remote access clears the session'
  await save(2,true);await open(remote);await save(3,false);
  assert.equal((await send('turn',cmd(p))).status,409);
 });
+test('voice request size is counted in bytes, and the longest Korean command still fits',async t=>{
+ const {open,setup,send,cmd,state}=await fixture(t);
+ assert.equal((await setup({provider:'가'.repeat(200)})).status,413);
+ await setup();const p=await open(),long='가'.repeat(4000);
+ assert.equal((await send('turn',cmd(p,{text:'가'.repeat(9000)}))).status,413);assert.equal(state.calls.length,0);
+ assert.equal((await send('turn',cmd(p,{text:long}))).status,200);assert.equal(state.calls[0].text,long);
+});

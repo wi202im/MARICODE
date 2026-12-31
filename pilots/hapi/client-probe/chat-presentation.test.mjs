@@ -91,3 +91,12 @@ test('a finished turn lists the files its edits changed, with line counts and a 
  assert.equal(rows.filter(r=>r.kind==='changes').length,1);assert.equal(rows.at(-1).kind,'message');
  assert.deepEqual(editChanges({name:'CodexPatch',state:'result',input:{changes:{'src/b.ts':{type:'update',unified_diff:'@@ -1 +1 @@\n-a\n+b'},'n.txt':{type:'add',content:'hi'}}}}).map(f=>[f.path,f.kind,f.added,f.removed]),[['src/b.ts','update',1,1],['n.txt','add',1,0]]);
 });
+test('the latest answer skips usage-limit notices and subagent reports',async()=>{
+ const {latestAnswer}=await import('./chat-presentation.mjs');
+ const say=(id,text,parent)=>({id,seq:id,content:{role:'agent',content:{type:'output',data:{type:'assistant',parent_tool_use_id:parent,message:{content:[{type:'text',text}]}}}}});
+ const answer=say(1,'최종 답변');
+ assert.equal(latestAnswer([answer]),'최종 답변');
+ assert.equal(latestAnswer([answer,say(2,'Claude AI usage limit warning|1767200000|85|seven_day')]),'최종 답변');
+ assert.equal(latestAnswer([answer,say(2,'중간 보고','task-1')]),'최종 답변');
+ assert.equal(latestAnswer([]),undefined);
+});

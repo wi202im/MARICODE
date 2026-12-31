@@ -12,8 +12,8 @@ export async function loginPhase(directory,{alive=processAlive,now=Date.now}={})
  let state;try{state=JSON.parse(await readFile(path,'utf8'));}catch{}
  const phase=['opening','running','finished','failed'].includes(state?.phase)?state.phase:'opening';
  if(!loginPending(phase))return phase;
- if(phase==='running'&&Number.isInteger(state.pid)&&state.pid>0)return alive(state.pid)?phase:'finished';
+ if(phase==='running'&&Number.isInteger(state.pid)&&state.pid>0&&!alive(state.pid))return 'finished';
  if(state?.phase==='opening'&&Number.isFinite(state.at))return now()-state.at>60000?'failed':phase;
- // Older versions recorded neither the process nor the time.
+ // Older versions recorded neither the process nor the time, and a process number can be reused by another program.
  return now()-(file??lock).mtimeMs>24*3600*1000?'failed':phase;
 }

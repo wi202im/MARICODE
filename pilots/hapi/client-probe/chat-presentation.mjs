@@ -115,6 +115,8 @@ export function chatTimeline(messages){
  }
  return rows;
 }
+// The main agent's last answer as the chat shows it: no usage-limit notices, no subagent reports.
+export const latestAnswer=messages=>chatTimeline(messages).findLast(r=>r.kind==='message'&&!r.parent&&r.view.role==='agent'&&r.view.text)?.view.text;
 // Latest engine-reported context size for the parent conversation (sub-agent usage excluded).
 // Claude: last assistant usage (input + cache + output; context_window when HAPI reports it).
 // Codex: token_count `last` turn total with modelContextWindow. Unknown stays null, never 0.
