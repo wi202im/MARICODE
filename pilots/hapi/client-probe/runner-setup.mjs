@@ -155,12 +155,14 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
  }
  async function launchCurrent(project){
   const path=join(c.directory,'prepared.json'),plan=JSON.parse(await readFile(path,'utf8'));
-  let roots=[plan.cwd];
-  if(config.roots)roots=await config.roots(project);
-  else if(c.projectsPath){
-   const registry=projectRegistry(c.projectsPath),rows=await registry.list();
-   const elsewhere=new Set(await config.excludeKeys?.()??[]);
-   roots=[];for(const row of rows.filter(r=>!elsewhere.has(r.id))){try{roots.push((await registry.get(row.id)).path);}catch{/* Missing unrelated folders do not block healthy workspaces. */}}
+  // Every Runner opens every registered project, so a conversation can start a new one in another project (HAPI spawns on
+  // the asking conversation's own Runner). Which Runner Maricode itself uses for a folder is still decided by the pool.
+  let roots=config.roots?await config.roots(project):c.projectsPath?[]:[plan.cwd];
+  if(c.projectsPath){
+   const registry=projectRegistry(c.projectsPath);
+   for(const row of await registry.list()){try{roots.push((await registry.get(row.id)).path);}catch{/* Missing unrelated folders do not block healthy workspaces. */}}
+  }
+  if(c.projectsPath&&!config.roots){
    if(!plan.cwd.endsWith('/local-setup/working-directory'))roots.push(plan.cwd);
    // A selected workspace may prepare this generation; the account's legacy default folder stays served while it exists.
    const legacy=await accountDirectory();

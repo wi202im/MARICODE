@@ -108,4 +108,5 @@ test('work handed to another conversation is its own record at the call position
  assert.deepEqual(chatTimeline([ping]).map(r=>r.kind),['activity']);
  assert.deepEqual(chatTimeline([ping,call('b','Bash',{command:'ls'}),result('p',`queued to ${to} (사무실 청소) localId=ping-peer-${to}; its reply will be posted here`)]).map(r=>[r.kind,r.to,r.name,r.text,r.error]),[['delegation',to,'사무실 청소','재고를 **정리**해 줘',null],['activity',undefined,undefined,undefined,undefined]]);
  const failed=chatTimeline([ping,result('p','Failed to ping peer: no_machine_online',true)])[0];assert.equal(failed.kind,'delegation');assert.equal(failed.to,to);assert.match(failed.error,/no_machine_online/);
+ const outside=chatTimeline([call('s','mcp__hapi__spawn_peer',{directory:'/new',message:'x'}),result('s',"Failed to spawn peer: spawn failed: Directory is outside this machine's workspace roots",true)])[0];assert.match(outside.error,/그 프로젝트에서 대화를 하나 연 다음/);
 });

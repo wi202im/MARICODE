@@ -82,11 +82,12 @@ export function reasoningText(message){
  if(c?.type==='output'&&d?.type==='assistant'&&Array.isArray(d.message?.content))return d.message.content.filter(b=>b?.type==='thinking'&&typeof b.thinking==='string').map(b=>b.thinking.trim()).filter(Boolean).join('\n\n')||null;
  return null;
 }
+const failure=text=>/outside this machine's workspace roots/.test(text)?'이 대화를 시작한 뒤에 추가한 프로젝트라 새 대화를 만들지 못했습니다. 그 프로젝트에서 대화를 하나 연 다음 그 대화에 맡겨 주세요.':text||'결과를 확인하지 못했습니다.';
 // Work handed to another conversation is part of the talk, not a technical step: who got it, what was asked, or why it failed.
 export function delegation(tool){
  if(!/(ping|spawn)_peer$/.test(tool.name??'')||!['result','error'].includes(tool.state))return null;
  const {message,name,sessionIdPrefix}=tool.input??{},call=tool.state==='result'?peerCall(tool.name,tool.output):null,cited=String(sessionIdPrefix??'');
- return {to:call?.to??sessionTarget('/sessions/'+cited),name:call?.name??name??'',text:typeof message==='string'?message:'',error:call?null:resultText(tool.output).trim()||'결과를 확인하지 못했습니다.'};
+ return {to:call?.to??sessionTarget('/sessions/'+cited),name:call?.name??name??'',text:typeof message==='string'?message:'',error:call?null:failure(resultText(tool.output).trim())};
 }
 // Keep activity at the original call position, even when its result arrives
 // after other messages. Never infer child-agent completion from spawn success.

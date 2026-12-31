@@ -31,7 +31,6 @@ test('the primary Runner keeps folders it already allows or can restart for; a b
  // The assignment is durable and sticky: the same folder returns to the same Runner even when the primary is free again.
  const saved=JSON.parse(await readFile(join(d,'runner.assignments.json'),'utf8'));assert.equal(Object.keys(saved.rows)[0],'p3');
  f.setPlacement('refreshable');await pool.ready('Bearer x','p3','claude');assert.equal(f.made.length,1);assert.equal(f.calls.at(-1)[0],'dedicated');
- assert.deepEqual(await f.made[0].config.excludeKeys?.()??[],[]);
  assert.deepEqual(await pool.assignedElsewhere(),['p3']);
  const reopened=createRunnerPool(config,{createUnit:f.unit,sessionMachine:lookup({}),resolvePath:async k=>'/x/'+k});await reopened.ready('Bearer x','p3','claude');assert.equal(f.calls.at(-1)[0],'dedicated');
 });

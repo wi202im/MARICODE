@@ -161,6 +161,17 @@ test('new roots refresh only an idle owned Runner, preserving identity and rejec
  const third=join(root,'third');await mkdir(third);const thirdProject=await projectRegistry(c.projectsPath).add(third);stopFails=true;await assert.rejects(api.ready('Bearer synthetic',thirdProject.id,'codex'));assert.equal((await api.status()).phase,'unknown');await assert.rejects(api.ready('Bearer synthetic',thirdProject.id,'codex'));assert.equal(starts,3);assert.equal(stops,3);
 });
 
+test('a dedicated Runner opens every registered project, skips missing folders, and never an unregistered one',async t=>{
+ const {readFile,realpath}=await import('node:fs/promises'),{createServer}=await import('node:http'),{prepareRunner}=await import('./machine-setup.mjs'),{projectRegistry}=await import('./project-registry.mjs');
+ const root=await realpath(await mkdtemp(join(tmpdir(),'maricode-shared-roots-')));t.after(()=>rm(root,{recursive:true,force:true}));
+ const c={directory:join(root,'runner'),accountConfig:join(root,'accounts'),projectsPath:join(root,'projects'),binary:'/bin/echo',tokenFile:join(root,'token')},[own,other,gone,unlisted]=['own','other','gone','unlisted'].map(n=>join(root,n));
+ for(const d of [own,other,gone,unlisted])await mkdir(d);await writeFile(join(root,'env'),'{"PATH":"/usr/bin:/bin"}');await writeFile(c.accountConfig,JSON.stringify({cwd:unlisted,environment:join(root,'env'),binaries:{codex:'/bin/echo'}}));await writeFile(c.tokenFile,'synthetic');
+ const registry=projectRegistry(c.projectsPath),project=await registry.add(own);await registry.add(other);await registry.add(gone);await rm(gone,{recursive:true});
+ const hub=createServer((req,res)=>res.end('{"sessions":[]}'));await new Promise(r=>hub.listen(0,'127.0.0.1',r));t.after(()=>{hub.closeAllConnections();hub.close();});
+ let plan;const api=createRunnerSetup({...c,hubUrl:`http://127.0.0.1:${hub.address().port}`,roots:async()=>[own]},{prepare:prepareRunner,connection:async()=>true,hasActive:async()=>false,launch:async({prepared})=>{plan=JSON.parse(await readFile(join(prepared,'prepared.json'),'utf8'));return {running:true,stop:async()=>{}};}});
+ await api.ready('Bearer synthetic',project.id,'codex');assert.deepEqual(plan.workspaceRoots.sort(),[other,own]);
+});
+
 test('one workspace request prepares a linked checkout and spawns exactly one session in it',async t=>{
  const {createServer}=await import('node:http'),{execFileSync}=await import('node:child_process'),{projectRegistry}=await import('./project-registry.mjs');
  const root=await mkdtemp(join(tmpdir(),'maricode-workflow-'));t.after(()=>rm(root,{recursive:true,force:true}));const repo=join(root,'repo');await mkdir(repo);
