@@ -1,4 +1,4 @@
-import {engines,geminiModels} from './engines.mjs';
+import {engines,geminiModels,startPermission} from './engines.mjs';
 import {projectRegistry} from './project-registry.mjs';
 import {readFile} from 'node:fs/promises';
 import {join,isAbsolute} from 'node:path';
@@ -35,7 +35,7 @@ export function createRunnerWorkspace({directory,hubUrl,taskDirectory=join(direc
    const lookup=async id=>{const r=await request('/api/sessions/'+id,authorization);return r.session;};
    const req={requestId:input.requestId,agent:input.agent};
    const result=check?await ledger.check(req,lookup):await ledger.create(req,async agent=>{
-    const r=await request('/api/machines/'+t.machineId+'/spawn',authorization,{directory:t.project,agent,startingMode:'remote',sessionType:'simple',yolo:false,...(agyModel?{model:agyModel,permissionMode:'request-review'}:{})});
+    const r=await request('/api/machines/'+t.machineId+'/spawn',authorization,{directory:t.project,agent,startingMode:'remote',sessionType:'simple',permissionMode:startPermission[agent],...(agyModel?{model:agyModel}:{})});
     if(r.type!=='success')throw Error('Spawn unconfirmed');return r.sessionId;
    },lookup);
    return {state:result.state,session:result.state==='created'?result:null};

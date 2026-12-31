@@ -1,6 +1,7 @@
 import {icon} from './icons.mjs';
 import {chatTimeline,describeTool,editPreview,formatDuration} from './chat-presentation.mjs';
-import {renderMarkdown,copyButton} from './markdown.mjs';
+import {renderMarkdown,copyButton,sessionLink} from './markdown.mjs';
+import {peerMessage,sessionParts} from './session-links.mjs';
 import {formatSize,sentPreview} from './attachments.mjs';
 import {limitText} from './usage-limits.mjs';
 const node=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
@@ -75,17 +76,20 @@ export function renderConversation(container,messages,{engine,session,onFork,que
    const heading=node('summary');heading.onclick=()=>{group.dataset.manual='';};heading.append(node('span','activity-dot '+(waiting?'waiting':failed?'error':'result')),node('span','activity-title',`${row.parent?'하위 작업 · ':''}${title}`),node('span','activity-summary',waiting?`${row.tools.length-waiting}/${row.tools.length}단계`:failed?`${failed}건 실패`:''));group.append(heading);
    for(const tool of row.tools)group.append(renderTool(tool,opened.has(tool.id),session?.metadata?.path));return group;
   }
-  const el=node('div',`bubble ${row.view.role}${row.parent?' child-message':''}`),label=node('small','message-byline',row.view.role==='user'?'나':row.parent?'하위 에이전트':engine??'에이전트');
+  const peer=row.view.role==='user'&&!row.parent?peerMessage(row.view.text):null,body=peer?.text??row.view.text;
+  const el=node('div',`bubble ${peer?'peer-message':row.view.role}${row.parent?' child-message':''}`),label=node('small','message-byline',peer?'':row.view.role==='user'?'나':row.parent?'하위 에이전트':engine??'에이전트');
+  if(peer){const from=node('span','',peer.kind==='request'?' 대화가 맡긴 작업':peer.kind==='reply'?' 대화의 답변':' 대화에 맡긴 작업');from.prepend(sessionLink(peer.id,peer.title));label.append(from);}
   if(Number.isFinite(row.at)){const time=node('time','',new Date(row.at).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}));time.title=new Date(row.at).toLocaleString('ko-KR');label.append(time);}
-  el.append(label,row.view.role==='agent'?renderMarkdown(row.view.text):node('span','',row.view.text));
+  if(peer||row.view.role==='agent')el.append(label,renderMarkdown(body));
+  else{const own=node('span');own.append(...sessionParts(body).map(p=>typeof p==='string'?p:sessionLink(p.id,p.title)));el.append(label,own);}
   if(Array.isArray(row.attachments))for(const a of row.attachments){
    const label=`${a?.filename??'첨부파일'}${a?.size?` · ${formatSize(a.size)}`:''}`,preview=sentPreview(a);
    if(!preview){el.append(node('span','sent-attachment',`▧ ${label}`));continue;}
    const figure=node('figure','sent-attachment sent-image'),image=node('img');image.src=preview;image.alt=a.filename??'첨부 이미지';image.loading='lazy';image.decoding='async';
    figure.append(image,node('figcaption','',label));el.append(figure);
   }
-  if(row.view.text)el.append(copyButton(row.view.text,row.view.role==='user'?'메시지 복사':'답변 복사'));
-  if(onFork&&row.view.role==='user'&&row.localId&&!row.parent&&!queued?.ids?.has(row.key))el.append(forkButton(row.localId,onFork));
+  if(body)el.append(copyButton(body,row.view.role==='user'?'메시지 복사':'답변 복사'));
+  if(onFork&&!peer&&row.view.role==='user'&&row.localId&&!row.parent&&!queued?.ids?.has(row.key))el.append(forkButton(row.localId,onFork));
   if(row.view.role==='user'&&queued?.ids?.has(row.key)){el.classList.add('queued');const bar=node('div','queue-bar'),busy=queued.busy?.has(row.key);bar.append(node('span','queue-label','대기 중 · 지금 작업이 끝나면 전달됩니다'));
    const cancel=node('button','','취소');cancel.type='button';cancel.disabled=busy;cancel.onclick=()=>queued.onCancel(row.key);bar.append(cancel);
    if(queued.steer){const steer=node('button','','지금 반영');steer.type='button';steer.title='진행 중인 작업에 바로 전달합니다. 실행 중인 도구가 있으면 끝난 뒤 반영됩니다.';steer.disabled=busy;steer.onclick=()=>queued.onSteer(row.key);bar.append(steer);}

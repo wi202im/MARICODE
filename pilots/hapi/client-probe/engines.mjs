@@ -1,5 +1,7 @@
 export const engines=Object.freeze(['claude','codex','agy']);
 export const engineName=agent=>({claude:'Claude',codex:'Codex',agy:'Gemini (Antigravity)'})[agent]??'에이전트';
+// 2026-12-31 user decision: conversations started here run without per-tool approval. Existing and imported ones keep theirs.
+export const startPermission=Object.freeze({claude:'bypassPermissions',codex:'yolo',agy:'always-proceed'});
 
 export function geminiModels(catalog){
  if(catalog?.success!==true||catalog.error||!Array.isArray(catalog.availableModels))return [];

@@ -23,3 +23,7 @@ test('typing @term searches the session files; Enter inserts the chosen path ins
  assert.equal(f.input.value,'여기 @src/api.mjs ');assert.equal(f.list.hidden,true);
  f.type('끝');await new Promise(r=>setTimeout(r,5));assert.equal(f.list.hidden,true);assert.equal(f.key('Enter').prevented,undefined);
 });
+test('a session entry inserts its reference instead of an @path',async()=>{
+ const f=fake();createFileMentions({input:f.input,list:f.list,delay:0,search:async()=>[{fileName:'결제',filePath:'대화',fullPath:'id',insert:'[결제](/sessions/id)'}]});
+ f.type('이어서 @결');await new Promise(r=>setTimeout(r,5));f.key('Enter');assert.equal(f.input.value,'이어서 [결제](/sessions/id) ');
+});

@@ -46,3 +46,7 @@ test('AI reply shapes: nested lists, code in lists, rules, nested emphasis, tabl
  assert.deepEqual(all(table,'td').map(html),['<td><code>a | b</code></td>','<td>줄1<br></br>줄2</td>']);
  assert.equal(render('2 * 3 * 4 = 24'),'<div><p>2 * 3 * 4 = 24</p></div>');
 });
+test('a session citation opens that session, not a project file',()=>{
+ const id='11111111-1111-4111-8111-111111111111',root=renderMarkdown(`[검토](/sessions/${id}) 와 [문서](docs/a.md)`,doc),[session,file]=all(root,'a');
+ assert.equal(session.dataset.session,id);assert.equal(session.dataset.path,undefined);assert.equal(file.dataset.path,'docs/a.md');
+});

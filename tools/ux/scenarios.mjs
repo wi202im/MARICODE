@@ -396,6 +396,18 @@ export const scenarios=[
    if(await ui.evaluate("!document.querySelector('.attachment-list').hidden"))throw Error('보낸 뒤 첨부 초안이 남음');return {changes:1};}]]},
  {name:'파일을 지정해 요청하기',goal:'입력창에서 @로 파일을 골라 요청에 넣는다',session:ids.claude,steps:[
   ['입력창 누르기',ui=>ui.click('#prompt')],['“@app” 입력',ui=>ui.type('이 파일 봐줘 @app')],['Enter로 후보 고르기',ui=>ui.key('Enter')]]},
+ {name:'다른 세션에 맡기고 답변 받기',goal:'@로 다른 대화를 가리키고, 돌아온 답변을 내 메시지와 구분해 읽고, 그 대화로 건너간다',session:ids.claude,steps:[
+  ['“@결제” 입력',async ui=>{await ui.click('#prompt');return ui.type('이 작업을 맡겨줘 @결제');}],['Enter로 대화 고르기',async ui=>{const r=await ui.key('Enter');
+   const value=await ui.evaluate("document.getElementById('prompt').value");if(!value.includes(`[결제 API 리팩터링](/sessions/${ids.codex})`))throw Error('참조가 들어가지 않음: '+value);return r;}],
+  ['작성 중이면 결과 확인이 덮어쓰지 않음',async ui=>{await ui.click('세션 동작');await ui.click('#check-delegated');if(!(await ui.evaluate("document.getElementById('prompt').value")).includes('맡겨줘'))throw Error('작성 중인 내용이 사라짐');
+   await ui.evaluate("(()=>{const p=document.getElementById('prompt');p.value='';p.dispatchEvent(new Event('input',{bubbles:true}));return true;})()");return {changes:1};}],
+  ['맡긴 작업 결과 확인은 초안만 넣음',async ui=>{const before=globalThis.uxHub.hits.filter(h=>h.endsWith('/messages')).length;await ui.click('세션 동작');const r=await ui.click('#check-delegated');
+   if(!(await ui.evaluate("document.getElementById('prompt').value")).includes('inspect_peer'))throw Error('초안 없음');if(globalThis.uxHub.hits.filter(h=>h.endsWith('/messages')).length!==before)throw Error('바로 전송됨');return r;}],
+  ['답변이 따로 표시됨',async ui=>{globalThis.uxExtra=[{session:ids.claude,id:'peer-1',seq:90,localId:'peer-1',createdAt:Date.now(),content:{role:'user',content:{type:'text',text:`Reply from peer [결제 API 리팩터링](/sessions/${ids.codex}):\n\n**검토 완료** 문제 없음`}}}];
+   await ui.evaluate("document.dispatchEvent(new Event('visibilitychange'));true");await ui.expectVisible('.bubble.peer-message',10000);
+   const r=JSON.parse(await ui.evaluate("(()=>{const e=document.querySelector('.bubble.peer-message');return JSON.stringify([e.querySelector('small').textContent,!!e.querySelector('strong'),e.textContent.includes('Reply from peer')]);})()"));
+   if(!r[0].includes('결제 API 리팩터링 대화의 답변')||!r[1]||r[2])throw Error(JSON.stringify(r));return {changes:1};}],
+  ['답변한 대화로 이동',async ui=>{const r=await ui.click('.bubble.peer-message .session-link');globalThis.uxExtra=null;await ui.wait(800);if(!(await ui.evaluate("document.getElementById('title').textContent")).includes('결제 API'))throw Error('대화가 열리지 않음');return r;}]]},
  {name:'CLI 명령 쓰기',goal:'/config 같은 명령을 쓰려 한다',session:ids.claude,steps:[
   ['입력창 누르기',ui=>ui.click('#prompt')],['“/config” 입력',ui=>ui.type('/config')],['보내기',ui=>ui.click('#send')]]},
  {name:'명령 팔레트로 기능 찾기',goal:'⌘K로 터미널 이어가기를 찾는다',session:ids.claude,steps:[

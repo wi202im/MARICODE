@@ -1,5 +1,6 @@
 // AI replies are parsed by markdown-it (html off) and built as DOM nodes from its tokens: never innerHTML.
 import MarkdownIt from './vendor/markdown-it.mjs';
+import {sessionTarget} from './session-links.mjs';
 export function safeLink(value){
  if(/[\s\u0000-\u001f]/.test(value))return null;
  try{const u=new URL(value);return ['https:','http:'].includes(u.protocol)&&!u.username&&!u.password?u.href:null;}catch{return null;}
@@ -17,6 +18,7 @@ md.validateLink=url=>!!(safeLink(url)||pathTarget(url));
 const barePath=/(?<![\w/.~-])((?:~?\/)?[\w.@+-]+(?:\/[\w.@+-]+)+\.[A-Za-z]\w{0,7}(?::\d+(?::\d+)?)?)/g;
 const tags={paragraph:'p',bullet_list:'ul',ordered_list:'ol',list_item:'li',blockquote:'blockquote',strong:'strong',em:'em',s:'s',thead:'thead',tbody:'tbody',tr:'tr',th:'th',td:'td'};
 function pathLink(child,path,doc){const a=doc.createElement('a');a.href='#';a.className='path-link';a.dataset.path=path;a.title=path+' 열기';a.append(child);return a;}
+export function sessionLink(id,title,doc=document){const a=doc.createElement('a');a.href='#';a.className='path-link session-link';a.dataset.session=id;a.title='이 대화 열기';if(title)a.append(title);return a;}
 function text(parent,value,doc,inLink){
  // html is off, so a literal <br> in a table cell arrives as text; keep it as the line break the table meant.
  const parts=['TD','TH'].includes(parent.tagName)?value.split(/<br\s*\/?>/i):[value];
@@ -40,9 +42,9 @@ function build(tokens,root,doc){
    if(name==='heading')e=doc.createElement('h'+Math.min(Number(t.tag.slice(1))+1,6));
    else if(name==='table'){const wrap=doc.createElement('div'),table=doc.createElement('table');wrap.className='markdown-table';wrap.tabIndex=0;wrap.setAttribute('aria-label','표 · 가로로 스크롤할 수 있습니다');wrap.append(table);top().append(wrap);stack.push(table);continue;}
    else if(name==='link'){
-    const href=t.attrGet('href'),link=safeLink(href);e=doc.createElement('a');
+    const href=t.attrGet('href'),link=safeLink(href),session=sessionTarget(href);e=session?sessionLink(session,'',doc):doc.createElement('a');
     if(link){e.href=link;e.target='_blank';e.rel='noopener noreferrer';}
-    else{e.href='#';e.className='path-link';e.dataset.path=pathTarget(href);e.title=e.dataset.path+' 열기';}
+    else if(!session){e.href='#';e.className='path-link';e.dataset.path=pathTarget(href);e.title=e.dataset.path+' 열기';}
    }else e=doc.createElement(tags[name]??'span');
    if(name==='ordered_list'&&Number(t.attrGet('start'))>1)e.setAttribute('start',t.attrGet('start'));
    top().append(e);stack.push(e);continue;

@@ -61,6 +61,8 @@ textarea{font-size:13px}
 /* Chat transcript, VS Code chat style: requests are full-width blocks that pin to the top while their answer scrolls. */
 .bubble.user{margin:24px 0 14px;margin-inline-start:0;width:auto;max-width:none;background:var(--surface1);border:1px solid var(--border);padding:8px 12px;position:relative;}
 .bubble.user>small{display:flex}
+/* Traffic from another session: set apart from both the person's request and this session's own answer. */
+.bubble.peer-message{margin:24px 0 14px;width:auto;max-width:none;border:1px solid var(--border);border-left:3px solid var(--focus);border-radius:4px;padding:8px 12px;position:relative}.bubble.peer-message>small{display:flex}
 .pinned-prompt-layer{position:sticky;top:0;height:0;z-index:3;pointer-events:none}
 .pinned-prompt{position:absolute;top:0;box-sizing:border-box;background:var(--surface1);border:1px solid var(--border);border-radius:4px;padding:8px 12px;box-shadow:0 6px 8px -6px #000c;font-size:15px;line-height:1.75;overflow-wrap:anywhere}
 .pinned-prompt>small{display:block;font-size:11px;font-weight:500;color:var(--muted);margin-bottom:8px}

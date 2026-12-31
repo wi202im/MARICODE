@@ -1,0 +1,32 @@
+// Sessions are cited the way HAPI's peer tools read them: [title](/sessions/<id>). The id decides; the title is a label.
+const uuid='[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}';
+const target=new RegExp(`^/sessions/(${uuid})$`),citation=new RegExp(String.raw`\[((?:\\.|[^\\\]\n])*)\]\(/sessions/(${uuid})\)`,'g');
+const plain=title=>title.replace(/\\([\\[\]])/g,'$1');
+export const sessionTarget=href=>target.exec(href)?.[1]??null;
+export const sessionReference=(id,title='')=>`[${title.replace(/[\s[\]\\]+/g,' ').trim()||id.slice(0,8)}](/sessions/${id})`;
+// Plain text with its session citations split out, for messages that are not rendered as Markdown.
+export function sessionParts(text){
+ const parts=[];let start=0;
+ for(const m of text.matchAll(citation)){if(m.index>start)parts.push(text.slice(start,m.index));parts.push({id:m[2],title:plain(m[1])});start=m.index+m[0].length;}
+ if(start<text.length)parts.push(text.slice(start));
+ return parts;
+}
+// HAPI 0.37.2 delivers peer traffic as ordinary user messages; only their fixed opening tells them apart
+// (cli pingPeer.ts forwardPeerReply, shared peerParentStamp.ts). Anything else stays the person's own message.
+const reply=new RegExp(String.raw`^Reply from peer \[(.{1,300}?)\]\(/sessions/(${uuid})\):\n\n([\s\S]*)$`);
+const ended=new RegExp(String.raw`^(?:The task sent to peer|Peer) \[(.{1,300}?)\]\(/sessions/(${uuid})\) (was canceled before it ran|stopped without replying|has not finished after)[^\n]*$`);
+const request=new RegExp(String.raw`^## Parent\n- Orchestrator chip \(mandatory\): \[((?:\\.|[^\\\]\n])*)\]\(/sessions/(${uuid})\)\n  Title is [^\n]*\n(?:- agentSessionId: [^\n]*\n)?\n([\s\S]+)$`);
+const outcome={'was canceled before it ran':'맡긴 작업이 시작되기 전에 취소되었습니다.','stopped without replying':'답변 없이 작업이 끝났습니다. 그 대화를 열어 확인하세요.','has not finished after':'오래 끝나지 않아 기다리기를 멈췄습니다. 그 대화를 열어 확인하세요.'};
+export function peerMessage(text){
+ let m;
+ if((m=reply.exec(text)))return {kind:'reply',title:m[1],id:m[2],text:m[3]};
+ if((m=ended.exec(text)))return {kind:'ended',title:m[1],id:m[2],text:outcome[m[3]]};
+ if((m=request.exec(text)))return {kind:'request',title:plain(m[1]),id:m[2],text:m[3]};
+ return null;
+}
+// Entries for the composer's @ list. Titles have spaces but an @ term cannot, so both are compared without them.
+export function sessionMentions(sessions,term,max=5){
+ const flat=v=>v.toLowerCase().replace(/\s+/g,''),wanted=flat(term);
+ return sessions.filter(s=>flat(s.title).includes(wanted)).slice(0,max)
+  .map(s=>({fileName:s.title,filePath:['대화',s.detail].filter(Boolean).join(' · '),fullPath:s.id,insert:sessionReference(s.id,s.title)}));
+}

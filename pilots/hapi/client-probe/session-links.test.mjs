@@ -1,0 +1,24 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {sessionTarget,sessionReference,sessionParts,peerMessage,sessionMentions} from './session-links.mjs';
+const id='11111111-1111-4111-8111-111111111111',other='22222222-2222-4222-8222-222222222222';
+test('a session reference survives any title and is found again in plain text',()=>{
+ const ref=sessionReference(id,'결제 [API]\n정리');assert.equal(ref,`[결제 API 정리](/sessions/${id})`);
+ assert.equal(sessionReference(id,'  '),`[11111111](/sessions/${id})`);
+ assert.deepEqual(sessionParts(`먼저 ${ref} 를 보고 답해`),['먼저 ',{id,title:'결제 API 정리'},' 를 보고 답해']);
+ assert.deepEqual(sessionParts('링크 없음 [a](/sessions/nope)'),['링크 없음 [a](/sessions/nope)']);
+ assert.equal(sessionTarget('/sessions/'+id),id);for(const bad of ['/sessions/x','/sessions/'+id+'/..','https://x.test/sessions/'+id])assert.equal(sessionTarget(bad),null);
+});
+test('only messages HAPI opens in its fixed form count as peer traffic',()=>{
+ assert.deepEqual(peerMessage(`Reply from peer [검토 [A]](/sessions/${id}):\n\n**끝**\n둘째 줄`),{kind:'reply',title:'검토 [A]',id,text:'**끝**\n둘째 줄'});
+ assert.equal(peerMessage(`Peer [검토](/sessions/${id}) stopped without replying.`).kind,'ended');
+ assert.equal(peerMessage(`Peer [검토](/sessions/${id}) has not finished after 6h; check it with inspect_peer.`).kind,'ended');
+ assert.equal(peerMessage(`The task sent to peer [검토](/sessions/${id}) was canceled before it ran.`).id,id);
+ const stamp=`## Parent\n- Orchestrator chip (mandatory): [본체 \\[1\\]](/sessions/${other})\n  Title is decoration and may change mid-flight - address parent by UUID only; never invent nicknames.\n`;
+ for(const extra of ['','- agentSessionId: `abc`\n'])assert.deepEqual(peerMessage(stamp+extra+'\n코드를 검토해 줘'),{kind:'request',title:'본체 [1]',id:other,text:'코드를 검토해 줘'});
+ for(const own of ['Reply from peer 라고 답해 줘',`이전 답변: Reply from peer [a](/sessions/${id}):\n\nx`,'## Parent\n내 문서'])assert.equal(peerMessage(own),null);
+});
+test('@ finds sessions by title regardless of spaces and inserts a reference',()=>{
+ const list=[{id,title:'결제 API 리팩터링',detail:'Codex · 작업 중'},{id:other,title:'릴리스 노트',detail:''}];
+ assert.deepEqual(sessionMentions(list,'결제api'),[{fileName:'결제 API 리팩터링',filePath:'대화 · Codex · 작업 중',fullPath:id,insert:`[결제 API 리팩터링](/sessions/${id})`}]);
+ assert.equal(sessionMentions(list,'').length,2);assert.equal(sessionMentions(list,'없음').length,0);assert.equal(sessionMentions(list,'',1).length,1);
+});

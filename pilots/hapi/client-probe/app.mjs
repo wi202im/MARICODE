@@ -17,6 +17,7 @@ import {renderConversation,renderTool,renderEdit} from './chat-render.mjs';
 import {formatDuration,describeTool,contextUsage,latestAnswer} from './chat-presentation.mjs';
 import {createCommandSuggest} from './composer-commands.mjs';
 import {createFileMentions} from './file-mentions.mjs';
+import {peerMessage,sessionMentions,sessionReference} from './session-links.mjs';
 import {turnAlerts,alertText,sessionWorking} from './turn-alerts.mjs';
 import {createBranchPin} from './branch-pin-ui.mjs';
 import {createFileTabs,fileErrorMessage} from './file-viewer.mjs';
@@ -308,6 +309,8 @@ function render(){
   const waiting=Object.keys(session?.agentState?.requests??{}).length;
   const inTerminal=session?.active&&session.agentState?.controlledByUser===true;
   $('session-state').textContent=!session?'상태 확인 중':!connected?'연결 끊김 · 표시된 내용은 마지막 확인 상태':!session.active?'실행 종료 · 메시지를 보내면 같은 세션으로 이어집니다':inTerminal?'터미널에서 사용 중 · 앱에서 보내면 세션이 앱으로 돌아옵니다':waiting?'승인 대기 · 아래 요청 내용을 확인해 주세요':session.thinking?'답변 작성 중':'실행 중 · 입력 대기';
+  if($('copy-session-reference'))$('copy-session-reference').disabled=!session;
+  if($('check-delegated'))$('check-delegated').hidden=!session||session.metadata?.flavor==='agy';
   if($('menu-terminal')){$('menu-terminal').hidden=!sessionTerminalEnabled||!session||session.metadata?.flavor==='agy';$('menu-terminal').disabled=terminalBusy||!connected;}
   if($('open-terminal')){$('terminal-controls').hidden=!sessionTerminalEnabled||session?.metadata?.flavor==='agy';$('open-terminal').disabled=terminalBusy||!connected||!session||inTerminal;$('terminal-state').textContent=inTerminal?'지금 터미널에서 이 세션을 쓰고 있습니다.':'';}
   $('send').disabled=!!voiceInput?.active||!!attachmentComposer?.uncertain||!!session?.resumeUnconfirmed||!!settingsPending()||busy||!connected||!session||waiting>0||!!actions?.pending;
@@ -429,7 +432,7 @@ async function refresh(){
   if(mine!==refreshSerial||authEpoch!==epoch)return false;
   handoffState=h?.state??null;session=s.session;sessionCards.set(sessionId,{snapshot:session,stale:false});const historyReset=history.latest(m);messages=history.messages;
   if(workspaceLayout)$('messages').toggleAttribute('data-empty',!messages.length);
-  if(!history.hasMore&&!firstPrompts.has(sessionId)){const first=messages.map(messageView).find(v=>v?.role==='user'&&v.text?.trim());if(first)firstPrompts.set(sessionId,first.text.trim().replace(/\s+/g,' ').slice(0,80));}
+  if(!history.hasMore&&!firstPrompts.has(sessionId)){const first=messages.map(messageView).find(v=>v?.role==='user'&&v.text?.trim());if(first)firstPrompts.set(sessionId,(peerMessage(first.text)?.text??first.text).trim().replace(/\s+/g,' ').slice(0,80));}
   if(confirmedDraft(messages,actions.pending,$('prompt').value.trim())){$('prompt').value='';$('handoff-note').textContent='';attachmentComposer?.clear();}
   if(workspaceLayout&&session?.id===sessionId){
    if(sessionWorking(session)||session.active===false)unseenDone.delete(sessionId);
@@ -723,6 +726,8 @@ const fileError=e=>fileFeedback(fileErrorMessage(e),true,e.reason==='RUNNER_OFFL
 function openFile(path,size){fileTabs.open(path,{size});fileTree?.render();if(compactSidebar.matches)workspacePanel('chat');}
 // Paths in replies (data-path from markdown.mjs): folders reveal in the file tree, other paths open as center tabs.
 document.addEventListener('click',e=>{const a=e.target.closest?.('a[data-path]');if(!a)return;e.preventDefault();openReplyPath(a.dataset.path);});
+document.addEventListener('click',e=>{const a=e.target.closest?.('a[data-session]');if(!a)return;e.preventDefault();const id=a.dataset.session;if(id===sessionId)return;
+ if(trialSessions.some(s=>s.id===id))selectSession(id).catch(error=>notice(error.message));else notice('왼쪽 목록에 없는 대화입니다. 숨겼거나, 등록하지 않은 폴더에서 실행한 대화일 수 있습니다.');});
 async function openReplyPath(value){
  const root=session?.metadata?.path,outside=()=>{workspacePanel('files');fileFeedback('프로젝트 밖 경로는 열 수 없습니다: '+value);};
  let path=value.replace(/\/+$/,'');
@@ -1500,7 +1505,10 @@ if(workspaceLayout){
   // Commands the chat cannot carry are still listed; sending one offers the terminal.
   const terminal=sessionTerminalEnabled?reported.filter(x=>typeof x?.name==='string'&&/^[a-zA-Z][\w.:-]{0,127}$/.test(x.name)&&!inChat.has(x.name.toLowerCase())).map(x=>({...x,description:'터미널에서 실행 · '+(x.description??x.name)})):[];
   return {commands:[...chat,...terminal],skills:s?.success?s.skills:[]};}}});
- fileMentions=fileTabs?createFileMentions({input:$('prompt'),list:$('command-suggestions'),search:async term=>{if(!sessionId)return [];const r=await api(base()+'/files?query='+encodeURIComponent(term)+'&limit=20');return r?.success?r.files:[];}}):null;
+ fileMentions=fileTabs?createFileMentions({input:$('prompt'),list:$('command-suggestions'),search:async term=>{if(!sessionId)return [];
+  // Gemini has no tool that reads or messages another session, so a reference would mean nothing to it.
+  const sessions=session?.metadata?.flavor==='agy'?[]:sessionMentions(trialSessions.filter(s=>s.id!==sessionId).map(s=>{const p=sessionPresentation({...s,firstPrompt:firstPrompts.get(s.id)},sessionCards.get(s.id)?.snapshot);return {id:s.id,title:p.title,detail:[engineName(s.agent),p.state].join(' · ')};}),term);
+  const r=await api(base()+'/files?query='+encodeURIComponent(term)+'&limit=20').catch(()=>null);return [...(r?.success?r.files:[]).slice(0,12-sessions.length),...sessions];}}):null;
  bindComposerEnter({input:$('prompt'),form:$('send-form'),button:$('send')});
  finder=createFind({bar:$('find-bar'),input:$('find-input'),count:$('find-count'),scope:()=>$('messages')});$('find-close').onclick=()=>finder.close();
  const shortcuts=[['⌘K','명령 팔레트'],['⌘F','대화에서 찾기'],['Enter','메시지 보내기'],['Shift+Enter','줄바꿈'],['Esc','패널·팝업 닫기']];
@@ -1685,6 +1693,11 @@ async function stopTurn(done='중지를 요청했습니다. 이미 바뀐 파일
 if($('stop'))$('stop').onclick=()=>stopTurn();
 if($('open-terminal'))$('open-terminal').onclick=()=>openSessionTerminal();
 if($('menu-terminal'))$('menu-terminal').onclick=()=>openSessionTerminal();
+if($('copy-session-reference'))$('copy-session-reference').onclick=async()=>{const config=trialSessions.find(s=>s.id===sessionId);if(!config)return;
+ try{await navigator.clipboard.writeText(sessionReference(sessionId,sessionPresentation({...config,firstPrompt:firstPrompts.get(sessionId)},session).title));notice('참조를 복사했습니다. 다른 대화의 입력창에 붙여 넣으면 그 AI가 이 대화를 찾아 읽을 수 있습니다.');}catch{notice('참조를 복사하지 못했습니다.');}};
+// A reply HAPI was waiting for is lost when this session's CLI restarts, so the person can ask for a read-only check.
+if($('check-delegated'))$('check-delegated').onclick=()=>{const prompt=$('prompt');if(prompt.value||prompt.readOnly){notice('작성 중인 내용을 먼저 보내거나 지워 주세요.');return;}
+ prompt.value='이 대화에서 다른 세션에 맡긴 작업의 진행 상태와 결과를 inspect_peer로 읽어서 정리해 줘. 그 세션에 새 메시지를 보내거나 깨우지는 마.';prompt.dispatchEvent(new Event('input',{bubbles:true}));prompt.focus();notice('요청 내용을 확인한 뒤 보내세요.');};
 // Menus close once an item is chosen, so the result they open is not hidden behind them.
 for(const menu of document.querySelectorAll('details.connection-menu'))menu.addEventListener('click',e=>{if(e.target.closest('button')&&!e.target.closest('summary'))menu.open=false;});
 function updateJumpLatest(){const s=$('conversation-history'),b=$('jump-latest');if(s&&b)b.hidden=!moreBelow(s);updateStuckPrompt();}

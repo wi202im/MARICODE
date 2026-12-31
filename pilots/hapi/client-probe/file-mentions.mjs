@@ -1,12 +1,12 @@
-// @-mentions of project files in the composer. Picking a file inserts "@path " as text; the AI reads the file
-// itself (nothing is attached). Candidates come from HAPI's file search inside the session folder.
+// @-mentions in the composer. Picking a file inserts "@path " as text; the AI reads the file itself (nothing is
+// attached). An entry with its own `insert` text (a session reference) uses that instead. Candidates come from HAPI's file search inside the session folder.
 export function mentionQuery(text,caret=text.length){
  const m=/(^|\s)@([^\s@]{0,200})$/.exec(String(text??'').slice(0,caret));
  return m?{term:m[2],start:caret-m[2].length-1}:null;
 }
-export function insertMention(text,caret,query,path){
+export function insertMention(text,caret,query,path,reference='@'+path){
  const before=text.slice(0,query.start),after=text.slice(caret).replace(/^\S*/,'');
- const insert='@'+path+(after.startsWith(' ')?'':' ');
+ const insert=reference+(after.startsWith(' ')?'':' ');
  return {text:before+insert+after,caret:before.length+insert.length};
 }
 export function createFileMentions({input,list,search,delay=150,setTimer=setTimeout,clearTimer=clearTimeout}){
@@ -15,7 +15,7 @@ export function createFileMentions({input,list,search,delay=150,setTimer=setTime
  function close(){items=[];if(!list.hidden&&list.dataset.owner==='mention'){list.hidden=true;list.replaceChildren();}input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');}
  function choose(item){
   const caret=input.selectionStart??input.value.length,now=mentionQuery(input.value,caret);if(!now){close();return;}
-  const next=insertMention(input.value,caret,now,item.fullPath);input.value=next.text;input.setSelectionRange?.(next.caret,next.caret);
+  const next=insertMention(input.value,caret,now,item.fullPath,item.insert);input.value=next.text;input.setSelectionRange?.(next.caret,next.caret);
   input.dispatchEvent(new Event('input',{bubbles:true}));close();input.focus();
  }
  function render(){

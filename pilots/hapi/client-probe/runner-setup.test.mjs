@@ -269,7 +269,7 @@ test('general chat can start beside an active project without changing its folde
  await api.prepare();await api.start();const general=await api.generalChat('Bearer synthetic');
  const req={requestId:'30000000-0000-4000-8000-000000000001',agent:'claude',project:general.project,workspace:{mode:'current'}};
  assert.equal((await api.task(req,'Bearer synthetic')).state,'created');assert.equal((await api.task(req,'Bearer synthetic',true)).state,'created');assert.equal(spawns,1);assert.equal(starts,1);assert.equal(stops,0);
- assert.notEqual(spawned.directory,root);assert.equal(spawned.yolo,false);assert.ok((JSON.parse(await readFile(join(c.directory,'prepared.json')))).workspaceRoots.includes(spawned.directory));
+ assert.notEqual(spawned.directory,root);assert.equal(spawned.permissionMode,'bypassPermissions');assert.ok((JSON.parse(await readFile(join(c.directory,'prepared.json')))).workspaceRoots.includes(spawned.directory));
 });
 test('a resume that never started is released after a settle window without replay',async t=>{
  const {createServer}=await import('node:http'),{prepareRunner}=await import('./machine-setup.mjs');
