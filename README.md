@@ -2,9 +2,9 @@
 
 A Mac workspace for Claude, Codex and Gemini (Antigravity) coding sessions, with a remote web client.
 
-**Maricode 1.4.8** [Download the Apple Silicon Mac DMG](https://github.com/wi202im/MARICODE/releases/download/v1.4.8/MARICODE-1.4.8-arm64.dmg) or see the [release notes, sources and checksums](https://github.com/wi202im/MARICODE/releases/tag/v1.4.8). HAPI 0.37.2 and Node are included.
+**Maricode 1.4.9** [Download the Apple Silicon Mac DMG](https://github.com/wi202im/MARICODE/releases/download/v1.4.9/MARICODE-1.4.9-arm64.dmg) or see the [release notes, sources and checksums](https://github.com/wi202im/MARICODE/releases/tag/v1.4.9). HAPI 0.37.2 and Node are included.
 
-**Upcoming in 1.4.9 (not yet released)** New sessions, including handoffs, start with per-tool approvals skipped. An agent can edit files and run commands without prompting. To require review, change Access in the composer before sending the first instruction. Existing and imported sessions keep their access settings.
+**Access in 1.4.9** New sessions, including handoffs, start with per-tool approvals skipped. An agent can edit files and run commands without prompting. To require review, change Access in the composer before sending the first instruction. Existing and imported sessions keep their access settings.
 
 In Claude and Codex sessions, type `@` to reference another conversation and ask the agent to delegate work. The sidebar shows who is waiting and who is working. Registered projects can share runners, and branch changes check for active work across runners.
 
@@ -28,7 +28,13 @@ App, menu and Dock names use **Maricode**; the native title bar displays the ins
 
 ## Install and use
 
-Apple Silicon Mac; build target macOS 14 or newer. The app and DMG are **Developer ID signed and Apple notarized**, with attached notarization tickets. The Claude Code, Codex and Antigravity CLIs use their existing official installations and logins. Tailscale is optional for same-LAN access and required for the Tailscale connection path.
+Maricode 1.4.9 requires an Apple Silicon Mac running macOS 14 or newer. **The app is ad-hoc signed. Neither the app nor the DMG has Apple notarization.** macOS may require approval again after an update. Check the source and file digest before following [Apple’s guidance](https://support.apple.com/102445). Stop if macOS reports malware or damage.
+
+From 1.4.8, choose **Maricode → 업데이트 확인…**, download the update, save drafts and finish active work. Choose **앱 종료 후 설치** to open the DMG after a clean shutdown. Drag Maricode into Applications to replace the old app, eject the disk and open the installed copy. This release still uses manual app replacement.
+
+The built-in updater checks the size and SHA-256 digest supplied by GitHub. For independent verification, the [release](https://github.com/wi202im/MARICODE/releases/tag/v1.4.9) includes an Ed25519 signature for `SHA256SUMS`. See `SOURCE-LINKS.txt` for verification instructions. The SHA-256 fingerprint of the public key file `Maricode-release-public.pem` is `e04714c35cb470268e6bab77e9c2982a5029f1cb3af429962eab5ecd176e614e`.
+
+The Claude Code, Codex and Antigravity CLIs use their existing official installations and logins. Tailscale is optional for same-LAN access and required for the Tailscale connection path.
 
 - [Installation, first session and remote access](apps/mac-launcher/USER-GUIDE.txt)
 - [Build from source](apps/mac-launcher/BUILDING.txt)
