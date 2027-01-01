@@ -6,6 +6,16 @@ const gitEnvironment={...process.env,GIT_TERMINAL_PROMPT:'0',GIT_OPTIONAL_LOCKS:
 for(const name of Object.keys(gitEnvironment))if(name.startsWith('GIT_')&&!['GIT_TERMINAL_PROMPT','GIT_OPTIONAL_LOCKS'].includes(name))delete gitEnvironment[name];
 const git=async(path,...args)=>(await exec('/usr/bin/git',['-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','-C',path,...args],{timeout:15000,maxBuffer:2*1024*1024,env:gitEnvironment})).stdout;
 const reject=message=>Object.assign(Error(message),{status:409,rejected:true});
+// An existing directory at a former worktree path may now belong to another repository.
+export async function sameWorktreeRepository(base,path){
+ const common=async cwd=>{
+  const [top,dir]=(await git(cwd,'rev-parse','--show-toplevel','--git-common-dir')).trimEnd().split('\n');
+  if(!dir||await realpath(top)!==cwd)return null;
+  return realpath(resolve(cwd,dir));
+ };
+ const a=await common(base);
+ return !!a&&a===await common(path);
+}
 export async function workspaceChoices(path){
  let top;try{top=(await git(path,'rev-parse','--show-toplevel')).trim();}catch(e){if(e.code===128)return {kind:'folder',path,branches:[],worktrees:[]};throw reject('Git 정보를 읽지 못했습니다. 폴더 접근 상태를 확인하세요.');}
  // A registered parent folder or nested source directory is not permission to switch an outer repository.
@@ -48,7 +58,7 @@ export function createWorkspacePlans({directory,worktreeDirectory,registry}){
   let path=project.path,branch=choices.branch;
   if(w.mode==='branch'){if(w.branch!==choices.branch)await git(path,'switch','--no-guess',w.branch);branch=w.branch;}
   if(w.mode==='new'){await mkdir(worktreeDirectory,{recursive:true,mode:0o700});path=join(await realpath(worktreeDirectory),input.requestId);await git(project.path,'worktree','add','-b',w.name,'--',path,'refs/heads/'+w.branch);branch=w.name;}
-  if(w.mode==='existing'){path=selected.path;branch=selected.branch;const common=async cwd=>realpath(resolve(cwd,(await git(cwd,'rev-parse','--git-common-dir')).trim()));if(await common(path)!==await common(project.path))throw Error('워크트리의 저장소가 바뀌었습니다.');}
+  if(w.mode==='existing'){path=selected.path;branch=selected.branch;if(!await sameWorktreeRepository(project.path,path))throw Error('워크트리의 저장소가 바뀌었습니다.');}
   const registered=path===project.path?project:await registry.add(path,{parentId:project.parentId??project.id,name:branch||path.split('/').at(-1),worktree:true});
   const result={project:registered.id,path,branch};await save(file,{...record,state:'ready',result});return result;
  }};

@@ -1,6 +1,8 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,mkdir,rm,access} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
 import {createRunnerSetup} from './runner-setup.mjs';
+import {execFileSync} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
 test('lost resume acknowledgement recovers only the exact active native session without replay',async t=>{
  const {createServer}=await import('node:http'),{prepareRunner}=await import('./machine-setup.mjs');
  const root=await mkdtemp(join(tmpdir(),'maricode-resume-'));t.after(()=>rm(root,{recursive:true,force:true}));
@@ -161,11 +163,68 @@ test('new roots refresh only an idle owned Runner, preserving identity and rejec
  const third=join(root,'third');await mkdir(third);const thirdProject=await projectRegistry(c.projectsPath).add(third);stopFails=true;await assert.rejects(api.ready('Bearer synthetic',thirdProject.id,'codex'));assert.equal((await api.status()).phase,'unknown');await assert.rejects(api.ready('Bearer synthetic',thirdProject.id,'codex'));assert.equal(starts,3);assert.equal(stops,3);
 });
 
+function gitFixture(repo){
+ const git=(...args)=>execFileSync('/usr/bin/git',['-C',repo,'-c','core.hooksPath=/dev/null','-c','commit.gpgsign=false','-c','user.name=Test','-c','user.email=test@example.invalid',...args],{encoding:'utf8',stdio:'pipe'}).trim();
+ git('init','-q','-b','main');git('commit','--allow-empty','-qm','fixture');return git;
+}
+async function sharedRunnerFixture(t){
+ const {createRunnerPool}=await import('./runner-pool.mjs'),{projectRegistry}=await import('./project-registry.mjs');
+ const {createServer}=await import('node:http'),{realpath}=await import('node:fs/promises');
+ const root=await realpath(await mkdtemp(join(tmpdir(),'maricode-two-runners-'))),repo=join(root,'repo'),other=join(root,'other');
+ t.after(()=>rm(root,{recursive:true,force:true}));await mkdir(repo);await mkdir(other);
+ const git=gitFixture(repo);git('branch','topic');
+ const c={directory:join(root,'runner'),accountConfig:join(root,'accounts'),projectsPath:join(root,'registry'),binary:'/bin/echo',tokenFile:join(root,'token')};
+ await writeFile(join(root,'env'),'{"PATH":"/usr/bin:/bin"}');await writeFile(c.accountConfig,JSON.stringify({cwd:repo,environment:join(root,'env'),binaries:{codex:'/bin/echo',claude:'/bin/echo'}}));await writeFile(c.tokenFile,'synthetic');
+ const registry=projectRegistry(c.projectsPath),project=await registry.add(repo),second=await registry.add(other);
+ await writeFile(c.directory+'.assignments.json',JSON.stringify({rows:{[second.id]:randomUUID()},requests:{}}));
+ const sessions=[],auth='Bearer synthetic',hub=createServer((req,res)=>{
+  const send=data=>res.end(JSON.stringify(data));
+  if(req.url==='/api/auth')return send({token:'synthetic'});
+  if(req.url==='/api/sessions')return send({sessions});
+  if(req.url==='/api/machines')return send({machines:[{id:'primary'},{id:'dedicated'}]});
+  if(req.url.endsWith('/agent-availability'))return send({agents:[{agent:'codex',available:true}]});
+  if(req.url.endsWith('/spawn')){
+   const id=randomUUID();sessions.push({id,metadata:{machineId:'primary',flavor:'codex',path:repo}});return send({type:'success',sessionId:id});
+  }
+  send({session:sessions.find(s=>req.url.endsWith('/'+s.id))});
+ });
+ await new Promise(r=>hub.listen(0,'127.0.0.1',r));t.after(()=>{hub.closeAllConnections();hub.close();});
+ const pool=createRunnerPool({...c,hubUrl:'http://127.0.0.1:'+hub.address().port},{sweepMs:0,createUnit:(cfg,name)=>createRunnerSetup(cfg,{
+  connection:async()=>true,launch:async({prepared})=>{
+   await mkdir(join(prepared,'runner-home'),{recursive:true});await writeFile(join(prepared,'runner-home/settings.json'),JSON.stringify({machineId:name}));
+   return {running:true,stop:async()=>{}};
+  }
+ })});
+ await pool.ready(auth,project.id,'codex');await pool.ready(auth,second.id,'claude');
+ const source={id:randomUUID(),active:true,thinking:true,metadata:{machineId:'dedicated',path:repo,flavor:'claude'}};sessions.push(source);
+ const task=(workspace,extra={})=>pool.task({requestId:randomUUID(),agent:'codex',project:project.id,workspace,...extra},auth);
+ return {source,git,other,task,list:()=>pool.workspace(auth),sessions};
+}
+test('a branch switch checks work in the same folder on all Runners',async t=>{
+ const {source,git,other,task}=await sharedRunnerFixture(t),change=()=>task({mode:'branch',branch:'topic'});
+ await assert.rejects(change);assert.equal(git('branch','--show-current'),'main');
+ Object.assign(source,{active:false,thinking:false,pendingRequestsCount:1});
+ await assert.rejects(change);assert.equal(git('branch','--show-current'),'main');
+ source.metadata.path=other;assert.equal((await change()).state,'created');assert.equal(git('branch','--show-current'),'topic');
+});
+test('a handoff accepts another local Runner in the same project and rejects unknown or mismatched sources',async t=>{
+ const {source,other,task,list,sessions}=await sharedRunnerFixture(t);
+ source.active=source.thinking=false;
+ const handoff=()=>task({mode:'current'},{handoffFrom:source.id});
+ const metadata=source.metadata;
+ for(const change of [{machineId:'foreign'},{path:other},{flavor:'codex'}]){
+  source.metadata={...metadata,...change};await assert.rejects(handoff,/인계 출처/);
+ }
+ assert.equal(sessions.length,1);source.metadata=metadata;
+ const result=await handoff();assert.equal(result.state,'created');
+ assert.equal((await list()).find(s=>s.id===result.session.id)?.parentId,source.id);
+});
+
 test('a dedicated Runner opens every registered project, skips missing folders, and never an unregistered one',async t=>{
  const {readFile,realpath}=await import('node:fs/promises'),{createServer}=await import('node:http'),{prepareRunner}=await import('./machine-setup.mjs'),{projectRegistry}=await import('./project-registry.mjs');
  const root=await realpath(await mkdtemp(join(tmpdir(),'maricode-shared-roots-')));t.after(()=>rm(root,{recursive:true,force:true}));
  const c={directory:join(root,'runner'),accountConfig:join(root,'accounts'),projectsPath:join(root,'projects'),binary:'/bin/echo',tokenFile:join(root,'token')},[own,other,gone,unlisted]=['own','other','gone','unlisted'].map(n=>join(root,n));
- for(const d of [own,other,gone,unlisted])await mkdir(d);await writeFile(join(root,'env'),'{"PATH":"/usr/bin:/bin"}');await writeFile(c.accountConfig,JSON.stringify({cwd:unlisted,environment:join(root,'env'),binaries:{codex:'/bin/echo'}}));await writeFile(c.tokenFile,'synthetic');
+ for(const d of [own,other,gone,unlisted,own+'-worktrees'])await mkdir(d);await writeFile(join(root,'env'),'{"PATH":"/usr/bin:/bin"}');await writeFile(c.accountConfig,JSON.stringify({cwd:unlisted,environment:join(root,'env'),binaries:{codex:'/bin/echo'}}));await writeFile(c.tokenFile,'synthetic');
  const registry=projectRegistry(c.projectsPath),project=await registry.add(own);await registry.add(other);await registry.add(gone);await rm(gone,{recursive:true});
  const hub=createServer((req,res)=>res.end('{"sessions":[]}'));await new Promise(r=>hub.listen(0,'127.0.0.1',r));t.after(()=>{hub.closeAllConnections();hub.close();});
  let plan;const api=createRunnerSetup({...c,hubUrl:`http://127.0.0.1:${hub.address().port}`,roots:async()=>[own]},{prepare:prepareRunner,connection:async()=>true,hasActive:async()=>false,launch:async({prepared})=>{plan=JSON.parse(await readFile(join(prepared,'prepared.json'),'utf8'));return {running:true,stop:async()=>{}};}});
@@ -233,15 +292,20 @@ test('a name given in Maricode is copied to the Hub once, and a failed copy neve
 test('a worktree HAPI made beside a registered project becomes visible; look-alikes and removed ones do not',async t=>{
  const {createServer}=await import('node:http'),{projectRegistry}=await import('./project-registry.mjs'),{realpath}=await import('node:fs/promises');
  const root=await realpath(await mkdtemp(join(tmpdir(),'maricode-adopt-'))),source=join(root,'shop'),made=join(root,'shop-worktrees','fix'),elsewhere=join(root,'other','fix'),directory=join(root,'runner');
- for(const d of [source,made,elsewhere,join(directory,'runner-home')])await mkdir(d,{recursive:true});
+ const ordinary=join(root,'shop-worktrees','ordinary');
+ for(const d of [source,ordinary,elsewhere,join(directory,'runner-home')])await mkdir(d,{recursive:true});
+ gitFixture(source)('worktree','add','-q','-b','hapi-fix',made);
  const projectsPath=join(root,'projects'),registry=projectRegistry(projectsPath),project=await registry.add(source),accountConfig=join(root,'account'),id=n=>`${n}1111111-1111-4111-8111-111111111111`;
  await writeFile(accountConfig,JSON.stringify({cwd:source}));await writeFile(join(directory,'prepared.json'),JSON.stringify({cwd:source}));await writeFile(join(directory,'runner-home/settings.json'),'{"machineId":"own"}');
  const session=(n,path,machineId='own')=>({id:id(n),active:false,metadata:{machineId,path,flavor:'claude',worktree:{basePath:source,worktreePath:path,branch:'hapi-fix',name:'fix'}}});
- const hub=createServer((req,res)=>res.end(JSON.stringify({sessions:[session(1,made),session(2,elsewhere),session(3,join(root,'shop-worktrees','gone')),session(4,made,'another-mac')]})));
+ const hub=createServer((req,res)=>res.end(JSON.stringify({sessions:[session(1,made),session(2,elsewhere),session(3,join(root,'shop-worktrees','gone')),session(4,made,'another-mac'),session(5,ordinary)]})));
  await new Promise(r=>hub.listen(0,'127.0.0.1',r));t.after(()=>{hub.closeAllConnections();hub.close();return rm(root,{recursive:true,force:true});});
  const service=createRunnerSetup({directory,projectsPath,accountConfig,binary:'/bin/echo',tokenFile:join(root,'token'),hubUrl:`http://127.0.0.1:${hub.address().port}`});
  const rows=await service.workspace('Bearer synthetic');assert.deepEqual(rows.map(r=>r.id),[id(1)]);assert.equal(rows[0].project,made);assert.equal(rows[0].projectLabel,'shop');
  const row=(await service.projects('Bearer synthetic')).find(p=>p.path===made);assert.equal(row.parentKey,project.id);assert.equal(row.delegated,true);
+ assert.equal((await registry.get(row.key)).path,made);
+ await rm(made,{recursive:true});await mkdir(made);
+ await assert.rejects(registry.get(row.key));
  await registry.edit({kind:'workspace',id:row.workspaceId,action:'remove'});assert.deepEqual(await service.workspace('Bearer synthetic'),[]);
 });
 

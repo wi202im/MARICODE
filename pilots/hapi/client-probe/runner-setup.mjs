@@ -163,15 +163,16 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
    for(const row of await registry.list()){try{roots.push((await registry.get(row.id)).path);}catch{/* Missing unrelated folders do not block healthy workspaces. */}}
   }
   if(c.projectsPath&&!config.roots){
-   if(!plan.cwd.endsWith('/local-setup/working-directory'))roots.push(plan.cwd);
-   // A selected workspace may prepare this generation; the account's legacy default folder stays served while it exists.
-   const legacy=await accountDirectory();
-   if(legacy!==plan.cwd&&!legacy.endsWith('/local-setup/working-directory'))try{if((await stat(legacy)).isDirectory())roots.push(legacy);}catch{/* A missing default folder does not block the selected workspace. */}
-   if(!roots.length)roots=[plan.cwd];
+   // A prepared path must not reintroduce a removed or replaced workspace. Only the legacy default can be unregistered.
+   const legacy=await accountDirectory(),known=await projectRegistry(c.projectsPath).list({includeRemoved:true});
+   if(!known.some(row=>row.path===legacy)&&!legacy.endsWith('/local-setup/working-directory')){
+    try{if((await stat(legacy)).isDirectory())roots.push(legacy);}catch{/* A missing default folder does not block the selected workspace. */}
+   }
+   if(!roots.length&&legacy===plan.cwd&&legacy.endsWith('/local-setup/working-directory'))roots.push(legacy);
+   roots.push(await prepareGeneralDirectory());
   }
-  if(c.projectsPath&&!config.roots)roots.push(await prepareGeneralDirectory());
-  // HAPI puts worktrees for delegated work beside the repository; without that folder their conversations could not be reopened.
-  for(const root of [...roots])try{if((await stat(root+'-worktrees')).isDirectory())roots.push(root+'-worktrees');}catch{/* None made yet. */}
+  // Delegated worktrees are registered individually. Their parent can contain unrelated folders.
+  if(!roots.length)throw Error('No registered Runner workspace');
   await writeFile(path,JSON.stringify({...plan,workspaceRoots:[...new Set(roots)]})+'\n',{mode:0o600});
   const token=await readFile(c.tokenFile,'utf8');child=await launch({prepared:c.directory,binary:c.binary,hubUrl:c.hubUrl,token});phase='running';
  }
@@ -180,7 +181,7 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
   const plan=JSON.parse(await readFile(join(c.directory,'prepared.json'),'utf8'));
   // Without a registered key the request means the account's default folder, not whichever folder prepared this generation.
   const path=c.projectsPath?project?(await projectRegistry(c.projectsPath).get(project)).path:await accountDirectory():plan.cwd;
-  const served=(plan.workspaceRoots??[plan.cwd]).some(r=>r===path||r.endsWith('-worktrees')&&dirname(path)===r);
+  const served=(plan.workspaceRoots??[plan.cwd]).includes(path);
   return !served||(agent!==undefined&&!plan.agents?.includes(agent));
  }
  async function stopOwned(){
@@ -574,7 +575,12 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
     }
     if(!plans)prepared={project:input.project,path:project.path};
     else prepared=await plans.prepare(input,project,async()=>{
-     // A dedicated Runner (fixed roots) owns no other folder's sessions before it first starts.
+     // A peer can use this checkout on any Runner. Check the folder before switching, even on a fresh Runner.
+     if(input.workspace.mode==='branch'){
+      const {sessions}=await authorize(authorization);
+      if(!Array.isArray(sessions)||sessions.some(s=>s.metadata?.path===project.path&&(s.active||s.thinking||awaiting(s))))
+       throw Object.assign(Error('이 폴더에서 실행 중이거나 승인을 기다리는 대화를 종료한 뒤 브랜치를 바꿔 주세요.'),{rejected:true});
+     }
      const active=['unprepared','prepared'].includes(await state())?!config.roots&&await activeAuthorizedSessions(authorization):await hasActive(c);
      if(await unresolvedTasks()||active)throw Object.assign(Error('기존 실행 세션이나 미확인 생성 요청이 있어 작업 공간을 변경하지 않았습니다. 실행을 마친 뒤 다시 시도하세요.'),{rejected:true});
     },{check});
@@ -592,7 +598,11 @@ export function createRunnerSetup(config,{prepare=prepareRunner,launch=launchRun
     }
     if(!check&&prepared.branch&&(await workspaceChoices(prepared.path)).branch!==prepared.branch)throw Error('선택 후 브랜치가 바뀌었습니다. 세션을 만들지 않았습니다.');
     // A handoff target records its source so the new session can link back; the source must be this project's other-AI session.
-    if(input.handoffFrom){const source=(await api.workspace(authorization)).find(s=>s.id===input.handoffFrom);if(!source||source.project!==prepared.path||source.agent===input.agent)throw Object.assign(Error('인계 출처 세션을 확인하지 못해 만들지 않았습니다.'),{rejected:true,status:400});}
+    if(input.handoffFrom){
+     const sessions=await (c.workspaceSessions??api.workspace)(authorization);
+     const source=sessions.find(s=>s.id===input.handoffFrom&&!s.hidden);
+     if(!source||source.project!==prepared.path||!engines.includes(source.agent)||source.agent===input.agent)throw Object.assign(Error('인계 출처 세션을 확인하지 못해 만들지 않았습니다.'),{rejected:true,status:400});
+    }
     const effective={requestId:input.requestId,agent:input.agent,project:prepared.project};
     const result=await createRunnerWorkspace(c).task(effective,authorization,check);
     if(input.handoffFrom&&result.state==='created'&&/^[a-f0-9-]{36}$/.test(result.session?.id??'')){const links=await handoffLinks();if(links[result.session.id]!==input.handoffFrom){links[result.session.id]=input.handoffFrom;const temp=slot+'.handoffs.'+randomUUID()+'.tmp';await writeFile(temp,JSON.stringify(links),{mode:0o600,flag:'wx'});await rename(temp,shared+'.handoffs.json');}}

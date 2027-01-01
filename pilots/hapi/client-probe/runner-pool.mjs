@@ -20,10 +20,11 @@ export function createRunnerPool(config,{createUnit=cfg=>createRunnerSetup(cfg),
  function update(fn){const next=saving.then(async()=>{const a=await load();if(await fn(a)===false)return a;const tmp=file+'.'+randomUUID()+'.tmp';await writeFile(tmp,JSON.stringify(a)+'\n',{mode:0o600,flag:'wx'});await rename(tmp,file);return a;});saving=next.catch(()=>{});return next;}
  // What Maricode lists (all Runners); an import only treats these as conversations already here.
  const visibleSessions=async auth=>(await pool.workspace(auth)).map(s=>s.id);
- const primary=createUnit({...config,visibleSessions},'primary');
+ const sharedConfig={...config,visibleSessions,workspaceSessions:auth=>pool.workspace(auth)};
+ const primary=createUnit(sharedConfig,'primary');
  function unit(id){
   if(!/^[a-f0-9-]{36}$/.test(id))throw Error('Invalid Runner assignment');
-  if(!units.has(id))units.set(id,createUnit({...config,visibleSessions,directory:config.directory+'.project-'+id,shared:config.directory,
+  if(!units.has(id))units.set(id,createUnit({...sharedConfig,directory:config.directory+'.project-'+id,shared:config.directory,
    // Records the folder this Runner is starting for and names its assigned folders; the unit adds the other registered ones.
    roots:async project=>{const a=await update(a=>{if(!project||a.rows[project])return false;a.rows[project]=id;});
     const paths=[];for(const [key,owner] of Object.entries(a.rows))if(owner===id)try{paths.push(await pathOf(key));}catch{/* A missing folder does not block the others. */}

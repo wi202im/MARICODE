@@ -1,5 +1,6 @@
 import {readFile,writeFile,mkdir,rm,rename,realpath,stat} from 'node:fs/promises';
 import {dirname,basename,isAbsolute} from 'node:path';import {validPin} from './branch-pin.mjs';import {randomUUID,createHash} from 'node:crypto';
+import {sameWorktreeRepository} from './workspace-plans.mjs';
 const uuid=x=>typeof x==='string'&&/^[a-f0-9-]{36}$/.test(x);
 // Stable migration IDs: a read never writes the registry or changes an existing execution key.
 function migratedWorkspaceId(id){const s=createHash('sha256').update('maricode-workspace:'+id).digest('hex');return `${s.slice(0,8)}-${s.slice(8,12)}-5${s.slice(13,16)}-a${s.slice(17,20)}-${s.slice(20,32)}`;}
@@ -48,13 +49,27 @@ export function projectRegistry(file){
   }finally{if(temp)await rm(temp,{force:true});await rm(lock,{recursive:true});}
  }
 
- return {list,navigation,edit,async get(id){const p=(await list()).find(p=>p.id===id);if(!p)throw Error('Project not registered');if(await realpath(p.path)!==p.path||!(await stat(p.path)).isDirectory())throw Error('Project folder changed');return p;},async add(path,options={}){
+ async function get(id){
+  const rows=await list(),p=rows.find(p=>p.id===id);
+  if(!p)throw Error('Project not registered');
+  if(await realpath(p.path)!==p.path||!(await stat(p.path)).isDirectory())throw Error('Project folder changed');
+  if(p.delegated)await checkDelegated(rows.find(row=>row.id===p.parentId),p.path);
+  return p;
+ }
+ async function checkDelegated(base,path){
+  if(!base||base.removed||dirname(path)!==base.path+'-worktrees'||!await sameWorktreeRepository(base.path,path))throw Error('Delegated worktree unavailable');
+ }
+ return {list,navigation,edit,get,async add(path,options={}){
   if(typeof path!=='string'||!isAbsolute(path)||/[\u0000-\u001f]/.test(path))throw Error('Absolute folder required');
   const canonical=await realpath(path);if(!(await stat(canonical)).isDirectory())throw Error('Folder required');
   await mkdir(dirname(file),{recursive:true,mode:0o700});const lock=file+'.lock';await mkdir(lock,{mode:0o700});let temp;
   try{const data=await read(),rows=flatten(data,true),existing=rows.find(p=>p.path===canonical);
    const parent=options.parentId?data.projects.find(p=>p.id===options.parentId):null;
    if(options.parentId&&!parent)throw Error('Parent project not registered');
+   if(options.delegated){
+    if(existing)throw Error('Already registered');
+    await checkDelegated(parent,canonical);
+   }
    if(existing){if(parent&&existing.projectId!==parent.id)throw Error('Folder already belongs to another project');
     const p=data.projects.find(p=>p.id===existing.projectId),w=data.workspaces.find(w=>w.id===existing.workspaceId);
     if(p.removed||w.removed){p.removed=false;w.removed=false;temp=file+'.'+randomUUID()+'.tmp';await writeFile(temp,JSON.stringify(data)+'\n',{flag:'wx',mode:0o600});await rename(temp,file);temp=null;}
