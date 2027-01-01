@@ -41,6 +41,7 @@ export async function startCodex(connection,prompt,expected){
  const check=async()=>{
   const {account,userId}=await rpc.call('account/read',{refreshToken:false});
   if(account?.type!=='chatgpt')throw failure('access');
+  if(![userId,account.email].some(id=>typeof id==='string'&&id.trim()))throw failure('access');
   const identity=JSON.stringify([userId,account]);
   if(expected&&identity!==expected)throw failure('access');
   return identity;

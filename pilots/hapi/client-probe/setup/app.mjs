@@ -24,30 +24,52 @@ $('reload').onclick=()=>action(async()=>{await load();$('status').textContent='�
 action(load);
 
 const voiceServices={codex:'ChatGPT (Codex)',agy:'Google Gemini (Antigravity)'};
-function showVoiceSetting(voice,selected,reason){
+let voiceTimer;
+function followVoiceCheck(voice){
+  clearTimeout(voiceTimer);
+  if(!voice.checking)return;
+  voiceTimer=setTimeout(async()=>{
+    if(state.voice!==voice)return;
+    if(busy)return followVoiceCheck(voice);
+    try{
+      const response=await fetch('/api/environment',{headers:{'X-Setup-Nonce':setupKey}});
+      const next=(await response.json()).voice;
+      if(state.voice!==voice)return;
+      if(busy)return followVoiceCheck(voice);
+      showVoiceSetting(next,next.provider??'codex');
+    }catch{
+      if(state.voice===voice&&!busy)$('voice-setting-status').textContent='구독 확인 결과를 읽지 못했습니다. ‘저장 상태 다시 확인’을 눌러 주세요.';
+    }
+  },1000);
+}
+function showVoiceSetting(voice,selected,reason=voice.reason){
   state.voice=voice;
-  const {live,used,limit,provider,idleMinutes}=voice;
+  const {live,used,limit,provider,idleMinutes,enabled,checking}=voice;
   const name=voiceServices[selected],status=$('voice-setting-status');
   const errors={
     limit:'종료 시간은 1~30분, 한도는 1~1,000회로 입력하세요.',
-    access:selected==='agy'?'Google 계정 연결을 확인하고 Antigravity의 추가 크레딧과 사용자 훅을 꺼 주세요.':
+    storage:'설정을 읽거나 저장하지 못했습니다. 다음 실행 때 이전 설정이 적용될 수 있습니다. 저장 권한을 확인한 뒤 다시 적용하세요.',
+    account:'저장된 계정 또는 CLI 설정이 달라졌습니다. 현재 계정을 확인한 뒤 다시 켜세요.',
+    access:selected==='agy'?'agy login --status에서 Google 계정을 확인하고 추가 크레딧과 사용자 훅을 꺼 주세요.':
       '이 Mac의 AI 연결에서 Codex 설정 폴더와 ChatGPT 구독 로그인을 확인하세요.',
     quota:name+'의 구독 사용 한도를 확인하세요.',
     changed:'설정이 바뀌었습니다. 저장 상태를 다시 확인하세요.',
     timeout:name+' 응답 시간이 초과됐습니다.',
     network:name+'의 연결과 설치 버전을 확인하세요.'
   };
-  const label=live?voiceServices[provider]+' 사용 중':'AI 대화 꺼짐';
+  const label=checking?'구독 확인 중…':live?voiceServices[provider]+' 사용 중':enabled?'AI 대화 확인 필요':'AI 대화 꺼짐';
   $('voice-badge').textContent=label;
   $('voice-provider').value=selected;
-  $('voice-subscription').textContent='확정한 명령 문장을 '+name+'에 보내며 구독 사용량이 차감됩니다. 이 Mac과 연결 기기가 한도를 공유하며 실패한 해석도 포함됩니다. '+(selected==='agy'?'Google 계정으로 로그인한 공식 agy가 필요합니다. CLI에 명령 기록이 남을 수 있습니다. 어느 Google 계정인지는 확인할 수 없으니, agy의 계정을 바꿨다면 이 모드를 껐다가 다시 켜세요.':'이 Mac의 AI 연결에서 ChatGPT로 로그인한 Codex가 필요합니다.');
-  $('voice-disable').disabled=!live;
+  $('voice-subscription').textContent='확정한 명령 문장을 '+name+'에 보내며 구독 사용량이 차감됩니다. 이 Mac과 연결 기기가 한도를 공유하며 실패한 해석도 포함됩니다. '+(selected==='agy'?'로그인한 Google 계정을 확인할 수 있는 공식 agy가 필요합니다. CLI에 명령 기록이 남을 수 있습니다.':'이 Mac의 AI 연결에서 ChatGPT로 로그인한 Codex가 필요합니다.');
+  $('voice-disable').disabled=!enabled&&!checking;
+  $('voice-provider').disabled=$('voice-limit').disabled=$('voice-idle').disabled=$('voice-enable').disabled=checking;
   $('voice-enable').textContent=live?(provider===selected?'구독 확인 후 변경':'구독 확인 후 전환'):'구독 확인 후 켜기';
   $('voice-limit').value=limit;
   $('voice-idle').value=idleMinutes;
   status.dataset.error=String(!!reason);
   status.textContent=(reason?(errors[reason]??errors.network)+' ':'')+label+' · 이번 실행 '+used+' / '+limit+'회 사용'+
     (live?(used>=limit?' · 한도에 도달했습니다.':' · 작업 공간에서 ‘AI 대화 모드’를 여세요.'):' · 입력창에서 받아쓸 수 있습니다.');
+  followVoiceCheck(voice);
 }
 async function configureVoice(enable){
   const idle=$('voice-idle'),limit=$('voice-limit'),status=$('voice-setting-status'),select=$('voice-provider');
@@ -68,7 +90,8 @@ async function configureVoice(enable){
     status.textContent='적용 여부를 확인하지 못했습니다. ‘저장 상태 다시 확인’을 눌러 주세요.';
     status.dataset.error='true';
     $('voice-disable').disabled=false;
-  }finally{select.disabled=idle.disabled=limit.disabled=$('voice-enable').disabled=false;}
+    select.disabled=idle.disabled=limit.disabled=$('voice-enable').disabled=false;
+  }
 }
 $('voice-provider').onchange=event=>{
   const idle=$('voice-idle').value,limit=$('voice-limit').value;

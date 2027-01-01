@@ -57,7 +57,7 @@ export async function startDesktopWeb({directory,port=61192,beforeClose=async()=
    await deps.health('http://127.0.0.1:'+web.address().port,deps.features.version,environment.roles.local);
    deps.features.confirm();
   }
-  // Check the public, signed assets only. Local startup never waits for GitHub or contacts Gemini.
+  // The public asset check is separate from the optional subscription check. Neither blocks startup.
   if(backend&&environment.roles.server)void voiceUpdates.check().catch(()=>{});
   async function startRemote(expected,prepare=false){
    if(closed||closing||remoteBusy||!backend)throw Error('Remote start unavailable');

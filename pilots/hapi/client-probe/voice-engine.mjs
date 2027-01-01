@@ -1,4 +1,5 @@
 import {execFile} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {join,isAbsolute} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -52,11 +53,14 @@ export function createVoiceEngine(config,provider){
    signal.throwIfAborted();
    const c=await connection(cwd,lifetime.signal);
    if(prompt&&c.binding!==selection?.binding)throw failure('access');
-   const session=codex?await startCodex(c,prompt,selection?.identity):await startGemini(c,prompt);
+   const startSession=codex?startCodex:startGemini;
+   const session=await startSession(c,prompt,prompt?selection?.identity:undefined);
    lifetime.signal.throwIfAborted();
    if(!prompt){
     selection={binding:c.binding,identity:session.identity};
-    close();return;
+    close();
+    // Keep the CLI paths and account identifiers inside the engine.
+    return createHash('sha256').update(JSON.stringify([provider,c.binding,session.identity])).digest('hex');
    }
    return async text=>{
     try{

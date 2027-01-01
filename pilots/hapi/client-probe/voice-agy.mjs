@@ -14,13 +14,25 @@ export async function agyArgs(env){
  return ['--settings',JSON.stringify(restrictions),'acp','--sandbox','--include-default-customizations=false'];
 }
 
-export async function startGemini(connection,prompt){
+export function googleIdentity(status){
+ const text=status.replace(/\x1b\[[0-9;]*m/g,'');
+ const account=text.match(/^[ \t]*Signed in as (\S+)/m)?.[1];
+ if(!account||!/^[\w.+%-]+@[\w.-]+\.[a-z]{2,}$/i.test(account)||text.split('@').length!==2)throw failure('access');
+ return account;
+}
+
+export async function startGemini(connection,prompt,expected){
+ const check=async()=>{
+  const identity=googleIdentity(await connection.probe(['login','--status']));
+  if(expected&&identity!==expected)throw failure('access');
+  return identity;
+ };
+ const identity=await check();
  const raw=await connection.probe(['usage','--json']);
  const limits=agyLimitRecord(JSON.parse(raw));
  if(limits.state!=='ok')throw failure('access');
  if(limits.windows.some(w=>w.remainingPercent<=0))throw failure('quota');
- // shortcut: the CLI does not report which Google account answers, so a switch cannot be detected. Compare identities once it does.
- if(!prompt)return {};
+ if(!prompt)return {identity};
  const rpc=openRpc(connection,connection.args);
  let response;
  rpc.notify.add(packet=>{
@@ -45,6 +57,7 @@ export async function startGemini(connection,prompt){
   if(r.configOptions?.find(o=>o.id===model.id)?.currentValue!==value)throw failure('access');
  }
  return {async interpret(text){
+  await check();
   response={id:sessionId,text:''};
   try{
    const done=await rpc.call('session/prompt',{sessionId,prompt:[

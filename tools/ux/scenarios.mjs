@@ -29,6 +29,43 @@ export const scenarios=[
    if(!await ui.evaluate("location.pathname==='/workspace'&&window.checks===undefined&&typeof window.maricodeCanUpdate==='function'"))throw Error('화면 전환 실패');
   }]
  ]},
+ {name:'AI 대화 모드 · 재시작',goal:'확인 중에는 작업 화면과 받아쓰기를 제공하고 같은 구독 확인 후에만 버튼을 표시한다',steps:[
+  ['Mac 재시작과 원격 구독 확인',async ui=>{
+    const voice=globalThis.uxVoice,gate=Promise.withResolvers();
+    const {opened,turns}=voice;
+    if(await voice.configure('agy')!==200)throw Error('Gemini 활성화 실패');
+    voice.pending=gate.promise;
+    try{
+      await voice.restart();
+      await ui.goto(voice.local+'/setup#setup='+globalThis.uxSetupKey);
+      await ui.click('#remote-voice summary');
+      if(!await ui.evaluate("document.getElementById('voice-badge').textContent.includes('확인 중')&&document.getElementById('voice-provider').value==='agy'&&!document.getElementById('voice-disable').disabled"))throw Error('저장한 구독 확인 상태 누락');
+      await ui.goto(voice.remote+'/workspace');
+      await ui.login();await ui.expectVisible('#voice-input');
+      if(await ui.evaluate("!!document.querySelector('#open-voice')"))throw Error('확인 중 버튼 노출');
+      gate.resolve();
+      await ui.wait(1600);
+      await ui.expectVisible('#open-voice');
+      if(opened!==voice.opened||turns!==voice.turns)throw Error('자동 세션 생성 또는 명령 전송');
+    }finally{gate.resolve();voice.pending=null;await voice.configure('');}
+  }],
+  ['구독 확인 실패 후 저장한 설정 끄기',async ui=>{
+    const voice=globalThis.uxVoice,gate=Promise.withResolvers();
+    // Close the previous workspace stream before simulating a second Mac launch.
+    await ui.goto('about:blank');
+    if(await voice.configure('agy')!==200)throw Error('Gemini 활성화 실패');
+    voice.pending=gate.promise;voice.reject=true;
+    try{
+      await voice.restart();
+      await ui.goto(voice.local+'/setup#setup='+globalThis.uxSetupKey);
+      await ui.click('#remote-voice summary');
+      gate.resolve();await ui.wait(1500);
+      if(!await ui.evaluate("document.getElementById('voice-setting-status').textContent.includes('Google 계정')&&!document.getElementById('voice-disable').disabled"))throw Error('구독 재확인 실패 안내 누락');
+      await ui.click('#voice-disable');
+      if(!await ui.evaluate("document.getElementById('voice-badge').textContent.includes('꺼짐')"))throw Error('저장한 구독 설정 해제 실패');
+    }finally{gate.resolve();voice.pending=null;voice.reject=false;await voice.configure('');}
+  }]
+ ]},
  {name:'AI 대화 모드',goal:'구독 확인 전·거부·해제 시 받아쓰기만 남고, 확인된 동안만 명령을 처리한다',remote:true,steps:[
   ['켜기 전에는 입력창 마이크만 표시',async ui=>{
     await ui.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
@@ -136,9 +173,10 @@ export const scenarios=[
    const sentence='내가 있어야 다음으로 넘어갈 수 있는 애들만 추려 봐';
    let count;
    return {name:'AI 대화 모드 · 구독 · '+(remote?'모바일':'Mac'),goal:'키 없이 모의 음성 인식 결과를 Codex로 보내고 허용된 명령만 적용한다',steps:[
-     ['기본 서비스에서 API 키 없이 구독 로그인 확인',async ui=>{
+     ['Codex 선택 후 API 키 없이 구독 로그인 확인',async ui=>{
        await ui.goto(globalThis.uxVoice.local+'/setup#setup='+globalThis.uxSetupKey);
        await ui.click('#remote-voice summary');
+       await ui.evaluate("const provider=document.getElementById('voice-provider');provider.value='codex';provider.dispatchEvent(new Event('change'));true");
        if(!await ui.evaluate("document.getElementById('voice-provider').value==='codex'&&!document.getElementById('voice-key')&&document.getElementById('voice-idle').value==='5'"))throw Error('기본 구독 화면 오류');
        await ui.evaluate("document.querySelector('#voice-limit').value=50;true");
        await ui.click('#voice-enable');

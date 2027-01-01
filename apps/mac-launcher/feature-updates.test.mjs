@@ -31,7 +31,7 @@ test('signed metadata binds release, host, archive length and content before loa
  assert.throws(()=>verifyManifest(Buffer.from(JSON.stringify(envelope)),version,trust));
 });
 test('even signed feature archives cannot supply traversal, binary, host or duplicate files',()=>{
- for(const name of ['../server.mjs','setup/../../x','/x','foo.node','voice-updates.mjs','settings/other.mjs','a\\b.js','apps/mac-launcher/runtime.mjs','vendor/test.js','accounts.mjs','%2e.mjs','Server.mjs','a:b.mjs']){
+ for(const name of ['../server.mjs','setup/../../x','/x','foo.node','voice-updates.mjs','voice-preferences.mjs','settings/other.mjs','a\\b.js','apps/mac-launcher/runtime.mjs','vendor/test.js','accounts.mjs','%2e.mjs','Server.mjs','a:b.mjs']){
   assert.throws(()=>packFeatures({files:new Map([...files,[name,'bad']]),host,version,privateKey}),name);
  }
  for(const rows of [[...files,...files],[...files,['../server.mjs','bad']],[],[...files,['more.mjs',1]]]){

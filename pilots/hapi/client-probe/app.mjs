@@ -107,7 +107,21 @@ const voiceInput=workspaceLayout?setupVoiceInput({form:$('send-form'),prompt:$('
 const base=()=>`/api/sessions/${sessionId}`;
 
 // Native workspaces load bundled voice assets. Remote workspaces load verified updates.
-let setVoiceActivation=()=>{};
+let setVoiceActivation=()=>{},voiceCheckTimer;
+function showVoiceAvailability(config){
+  clearTimeout(voiceCheckTimer);
+  setVoiceActivation(config.voiceActivation);
+  if(!workspaceLayout||!config.voiceChecking)return;
+  // While the Mac checks its subscription, refresh only availability, not every conversation.
+  const auth=token;
+  const timer=voiceCheckTimer=setTimeout(async()=>{
+    if(!auth||token!==auth||document.hidden)return;
+    try{
+      const next=await api('/config');
+      if(token===auth&&voiceCheckTimer===timer)showVoiceAvailability(next);
+    }catch{/* The normal catalog refresh will try again. */}
+  },1000);
+}
 if(workspaceLayout){
   const button=document.createElement('button');
   button.id='open-voice';
@@ -495,7 +509,7 @@ async function stream(authEpoch){
   }
 }
 async function openWorkspace(){
- const auth=token;const config=await api('/config');sessionTerminalEnabled=config.sessionTerminal===true;fileEditEnabled=config.fileEdit===true;if(!auth||token!==auth)return;setVoiceActivation(config.voiceActivation);importHistorySupported=config.claudeImport===true;pairingEnabled=config.pairing===true;if(workspaceLayout)$('pairing-open').hidden=!pairingEnabled;allSessionEntries=config.sessions;trialSessions=config.sessions.filter(s=>!s.hidden);navigationEnabled=!!config.navigation;if($('restore-navigation'))$('restore-navigation').hidden=!navigationEnabled;handoffEnabled=!!config.newHandoff;$('new-handoff').hidden=!handoffEnabled&&!(runnerHandoff=!!config.newTask&&!config.newHandoff);
+ const auth=token;const config=await api('/config');sessionTerminalEnabled=config.sessionTerminal===true;fileEditEnabled=config.fileEdit===true;if(!auth||token!==auth)return;showVoiceAvailability(config);importHistorySupported=config.claudeImport===true;pairingEnabled=config.pairing===true;if(workspaceLayout)$('pairing-open').hidden=!pairingEnabled;allSessionEntries=config.sessions;trialSessions=config.sessions.filter(s=>!s.hidden);navigationEnabled=!!config.navigation;if($('restore-navigation'))$('restore-navigation').hidden=!navigationEnabled;handoffEnabled=!!config.newHandoff;$('new-handoff').hidden=!handoffEnabled&&!(runnerHandoff=!!config.newTask&&!config.newHandoff);
  $('session-select').replaceChildren(...trialSessions.map(s=>{const option=document.createElement('option');option.value=s.id;option.textContent=s.label;return option;}));
  if(!trialSessions.length){
   rememberChat();$('prompt').value='';$('handoff-note').textContent='';attachmentComposer?.clear();
@@ -570,6 +584,7 @@ function refreshDevice(){
  return deviceRefreshing;
 }
 function clearLogin(message,state='login-needed'){
+ clearTimeout(voiceCheckTimer);voiceCheckTimer=null;
  setVoiceActivation(undefined);
  voiceInput?.cancel();
  // Only a refused refresh ends the device login; a network failure keeps it for the next reload.
@@ -1021,7 +1036,7 @@ async function refreshCatalog(){
  try{
   const config=await api('/config');sessionTerminalEnabled=config.sessionTerminal===true;fileEditEnabled=config.fileEdit===true;
   if(mine!==catalogSerial||usedToken!==token)return;
-  setVoiceActivation(config.voiceActivation);
+  showVoiceAvailability(config);
   const results=await Promise.allSettled(config.sessions.map(c=>api(`/api/sessions/${c.id}`)));
   if(mine!==catalogSerial||usedToken!==token)return;
   allSessionEntries=config.sessions;trialSessions=config.sessions.filter(s=>!s.hidden);

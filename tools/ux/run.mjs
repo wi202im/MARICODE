@@ -31,7 +31,9 @@ const origins=[];
 const voiceMock=globalThis.uxVoice={turns:0};
 const voiceFactory=provider=>({
  async check(){
+   await voiceMock.pending;
    if(voiceMock.reject)throw Object.assign(Error('mock rejection'),{reason:'access'});
+   return (provider==='agy'?'b':'a').repeat(64);
  },
  async open({signal}){
    voiceMock.opened=(voiceMock.opened??0)+1;
@@ -47,7 +49,14 @@ const voiceFactory=provider=>({
    };
  }
 });
-const app=createServer({origins,voiceFactory,voiceUpdates:createVoiceUpdates(),upstream:hub.url,sessionId:ids.claude,sessions:sessionList,pairing,deviceLogins,environmentPath});await new Promise(r=>app.listen(0,'127.0.0.1',r));
+const makeApp=()=>createServer({origins,voiceFactory,voiceUpdates:createVoiceUpdates(),upstream:hub.url,sessionId:ids.claude,sessions:sessionList,pairing,deviceLogins,environmentPath});
+let app=makeApp();await new Promise(r=>app.listen(0,'127.0.0.1',r));
+voiceMock.restart=async()=>{
+ const {port}=app.address();
+ await new Promise(done=>{app.close(done);app.closeAllConnections();});
+ app=makeApp();await new Promise(done=>app.listen(port,'127.0.0.1',done));
+ globalThis.uxSetupKey=app.setupKey;
+};
 const base=`http://127.0.0.1:${app.address().port}`;
 // The Mac app opens the setup page with this key in the fragment (see setup/setup-key.mjs).
 globalThis.uxSetupKey=app.setupKey;
@@ -57,7 +66,7 @@ globalThis.uxVoice.remote=remoteBase;
 globalThis.uxVoice.local=base;
 globalThis.uxVoice.configure=async provider=>{
  const response=await fetch(base+'/api/environment/voice',{method:'POST',
-   headers:{Origin:base,'Content-Type':'application/json','X-Setup-Nonce':app.setupKey},
+   headers:{Origin:base,'Content-Type':'application/json','X-Setup-Nonce':app.setupKey,Connection:'close'},
    body:JSON.stringify(provider?{provider,limit:50}:{enabled:false})});
  return response.status;
 };

@@ -7,7 +7,7 @@ import {gunzipSync} from 'node:zlib';
 const limit=8*1024*1024,metadataLimit=4096;
 const hostFiles=new Set(['voice-updates.mjs','voice-control.mjs','voice-control.css','agy.mjs','agy-acp.mjs',
  'device-logins.mjs','pairing.mjs','environment.mjs','server-identity.mjs','account-registration.mjs',
- 'voice-server.mjs','voice-engine.mjs','voice-agy.mjs','voice-codex.mjs','voice-rpc.mjs',
+ 'voice-server.mjs','voice-preferences.mjs','voice-engine.mjs','voice-agy.mjs','voice-codex.mjs','voice-rpc.mjs',
  'accounts.mjs','account-profiles.mjs','session-terminal.mjs','login-state.mjs','hapi-process.mjs','engines.mjs','machine-setup.mjs']);
 export const featurePath=name=>typeof name==='string'&&/^(?:(?:setup|workspace|connections)\/)?[a-z0-9][a-z0-9-]{0,100}\.(?:mjs|js|css|html)$/.test(name)&&!hostFiles.has(name);
 export const digest=bytes=>createHash('sha256').update(bytes).digest('hex');

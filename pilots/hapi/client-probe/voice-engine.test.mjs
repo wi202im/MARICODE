@@ -4,7 +4,17 @@ import {writeFile,mkdtemp,rm,readFile,mkdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createVoiceEngine} from './voice-engine.mjs';
+import {googleIdentity} from './voice-agy.mjs';
 import {parseCommand} from './voice-command.mjs';
+
+test('Google login status must identify a single signed-in account',()=>{
+ const account='user+one@example.test';
+ assert.equal(googleIdentity('  Signed in as \x1b[1m'+account+'\x1b[0m (Google)\n'),account);
+ for(const message of ['Not Signed in as '+account,'Signed in as '+account+'\nSigned in as second@example.test',
+   'Login required for '+account,'Signed in as '+account+'@elsewhere.test']){
+  assert.throws(()=>googleIdentity(message),{reason:'access'});
+ }
+});
 
 test('only a single structured workspace action is allowed',()=>{
  assert.deepEqual(parseCommand('{"action":"open","index":2,"text":null}'),{action:'open',index:2});
@@ -29,6 +39,10 @@ async function fixture(t,provider='codex'){
  if(process.env.OTHER||process.env.OPENAI_API_KEY||process.env.GEMINI_API_KEY||process.cwd()===dir)process.exit(1);
  const log=v=>appendFileSync(dir+'/calls',v+'\\n');
  const mode=()=>readFileSync(dir+'/mode','utf8');
+ if(args[0]==='login'&&args[1]==='--status'){
+  console.log(mode()==='no-id'?'Signed in':mode()==='other'?'Signed in as other@example.test':'Signed in as mock@example.test');
+  process.exit(0);
+ }
  if(args[0]==='login'){console.log(mode()==='api'?'Logged in using an API key':'Logged in using ChatGPT');process.exit(0);}
  if(args[0]==='features'){const names=['shell_tool','unified_exec','hooks','plugins','apps','computer_use','browser_use','in_app_browser','in_app_local_automation','code_mode','goals','unrelated'].filter(n=>mode()!=='renamed'||n!=='hooks');console.log(names.map(n=>n+'   stable   true').join('\\n'));process.exit(0);}
  if(args.includes('sleep_tool')||args.includes('unrelated'))process.exit(1);
@@ -45,7 +59,7 @@ async function fixture(t,provider='codex'){
   log(method);
   const answer=result=>out({id,result});
   if(method==='initialize')answer({authMethods:[{id:'oauth-personal'}]});
-  else if(method==='account/read')answer({account:{type:'chatgpt',email:mode()==='other'?'other':'mock'}});
+  else if(method==='account/read')answer({account:{type:'chatgpt',email:mode()==='no-id'?undefined:mode()==='other'?'other':'mock'}});
   else if(method==='account/rateLimits/read')answer({rateLimits:{primary:{usedPercent:mode()==='limit'?100:10}}});
   else if(method==='model/list')answer({data:[{isDefault:true,model:'test',defaultReasoningEffort:'medium'}]});
   else if(method==='config/read')answer({config:{chatgpt_base_url:'https://chatgpt.com/backend-api',notify:mode()==='notify'?['custom-command']:null,model_providers:mode()==='provider'?{openai:{base_url:'https://example.test'}}:{other:{base_url:'https://example.test'}}}});
@@ -73,6 +87,21 @@ async function fixture(t,provider='codex'){
  const open=()=>engine.open({prompt:'Only classify',signal:ac.signal});
  return {engine,ac,mode,open,calls,data,config};
 }
+for(const provider of ['codex','agy'])test(provider+' binds the saved choice to one identifiable subscription',async t=>{
+ const {engine,ac,mode,open,calls,config}=await fixture(t,provider);
+ const fingerprint=await engine.check(ac.signal);
+ assert.match(fingerprint,/^[a-f0-9]{64}$/);
+ const recheck=()=>createVoiceEngine(config,provider).check(ac.signal);
+ assert.equal(await recheck(),fingerprint);
+ const interpret=await open();
+ await mode('other');
+ await assert.rejects(open(),{reason:'access'});
+ await assert.rejects(interpret('목록'),{reason:'access'});
+ assert.notEqual(await recheck(),fingerprint);
+ await mode('no-id');
+ await assert.rejects(recheck(),{reason:'access'});
+ assert.doesNotMatch(await calls(),/turn\/start|session\/prompt/);
+});
 for(const provider of ['codex','agy'])test(provider+' uses a dedicated subscription session with no inference until an explicit turn',async t=>{
  const {engine,ac,open,calls}=await fixture(t,provider);
  await engine.check(ac.signal);

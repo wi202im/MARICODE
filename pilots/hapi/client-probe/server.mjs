@@ -64,7 +64,7 @@ export function allowedRoute(method,url,sessionId) {
 export function createServer({cleanStart=false,appReset=null,pairing,deviceLogins,desktopAccess,upstream,sessionId,sessions=[{id:sessionId,label:"Codex 시험"}],origins=[],voiceUpdates,voiceFactory,voiceIdleMs,handoffTarget,taskTarget,accountConfig,accountCandidates={},environmentPath,runnerConfig,runnerService=runnerConfig?createRunnerSetup(runnerConfig):null,registrationService=accountConfig?createAccountRegistration(accountConfig,accountCandidates):null,accountsService=accountConfig?createAccounts(accountConfig):null,usageService=accountConfig?createUsageLimits(accountConfig):null,setupKey=randomBytes(32).toString('hex')}) {
   if(runnerConfig&&(runnerConfig.accountConfig!==accountConfig||new URL(runnerConfig.hubUrl).origin!==new URL(upstream).origin))throw Error('Runner must use the displayed account configuration and Hub');
   if(runnerConfig&&(handoffTarget||taskTarget))throw Error('Runner workspace cannot use a different fixed task target');
-  const voice=createVoiceService(voiceUpdates??createVoiceUpdates({cache:environmentPath&&join(dirname(environmentPath),'voice-v2.json')}),accountConfig,voiceFactory,voiceIdleMs,async token=>deviceLogins?.device(token)??null);
+  const voice=createVoiceService(voiceUpdates??createVoiceUpdates({cache:environmentPath&&join(dirname(environmentPath),'voice-v2.json')}),accountConfig,voiceFactory,voiceIdleMs,async token=>deviceLogins?.device(token)??null,environmentPath&&environmentPath+'.voice.json');
   // Only the bundled panel runs next to the native Mac bridge.
   const desktopVoice=createVoiceUpdates();
   const environment=environmentPath?createEnvironment(environmentPath):null;
@@ -412,7 +412,9 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
           res.setHeader('Content-Type','application/json');res.end(JSON.stringify(result));
         }catch(error){res.writeHead([400,401,403].includes(error.status)?error.status:409,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:error.rejected===true,reason:error.reason,error:error.reason==='RUNNER_ACTIVE'?'작업 폴더 선택은 보존했습니다. 새 프로젝트 폴더를 쓰려면 실행기를 다시 시작해야 하는데, 이 컴퓨터에서 실행 중인 세션이 있어 시작하지 않았습니다. 실행 중인 세션을 종료한 뒤 생성 결과 확인을 누르면 같은 요청으로 계속합니다.':error.reason==='RUNNER_UNCONFIRMED'?'작업 폴더 선택은 보존했습니다. 이전 세션 생성 결과를 먼저 확인해 주세요.':error.reason==='RUNNER_SETUP'?'작업 폴더 선택은 보존했습니다. 실행 환경 준비를 확인하지 못했습니다. 생성 결과 확인을 눌러 같은 요청으로 계속하세요.':error.rejected?error.message:'결과를 확인하지 못했습니다. 같은 요청의 결과 확인을 눌러 주세요.'}));}return;
       }
-      if(req.method==='GET'&&u.pathname==='/config') {res.setHeader('Content-Type','application/json');res.end(JSON.stringify({sessionId:available[0]?.id??null,sessions:available,voiceActivation:environment&&req.headers.authorization?.startsWith('Bearer ')?voice.activation:undefined,pairing:localImport&&!!pairing&&(!environment||(await environment.read()).roles.server===true),sessionTerminal:localImport&&!!runnerService?.openSessionTerminal,claudeImport:localImport&&!!runnerService?.claudeImport,codexImport:localImport&&!!runnerService?.codexImport,fileRead:runnerWorkspace?!!runnerService.target:!!handoffTarget,fileEdit:localImport&&(runnerWorkspace?!!runnerService.target:!!handoffTarget),newHandoff:!runnerWorkspace&&!!handoffs,navigation:!!runnerService?.manage,newTask:runnerWorkspace&&runnerService.target?{generalChat:!!runnerService.generalChat,workspaceChoices:!!runnerService.workspaceChoices,project:runnerService.projects?'':(await runnerService.target(req.headers.authorization)).project}:!runnerWorkspace&&tasks?{project:taskConfig.project}:null}));return;}
+      if(req.method==='GET'&&u.pathname==='/config') {
+        const showVoice=environment&&req.headers.authorization?.startsWith('Bearer ');
+        res.setHeader('Content-Type','application/json');res.end(JSON.stringify({sessionId:available[0]?.id??null,sessions:available,voiceActivation:showVoice?voice.activation:undefined,voiceChecking:showVoice&&voice.status().checking||undefined,pairing:localImport&&!!pairing&&(!environment||(await environment.read()).roles.server===true),sessionTerminal:localImport&&!!runnerService?.openSessionTerminal,claudeImport:localImport&&!!runnerService?.claudeImport,codexImport:localImport&&!!runnerService?.codexImport,fileRead:runnerWorkspace?!!runnerService.target:!!handoffTarget,fileEdit:localImport&&(runnerWorkspace?!!runnerService.target:!!handoffTarget),newHandoff:!runnerWorkspace&&!!handoffs,navigation:!!runnerService?.manage,newTask:runnerWorkspace&&runnerService.target?{generalChat:!!runnerService.generalChat,workspaceChoices:!!runnerService.workspaceChoices,project:runnerService.projects?'':(await runnerService.target(req.headers.authorization)).project}:!runnerWorkspace&&tasks?{project:taskConfig.project}:null}));return;}
       if(req.method==='GET'&&assets.has(u.pathname)) {
         const name=assets.get(u.pathname);res.setHeader('Content-Type',name.endsWith('.webmanifest')?'application/manifest+json':name.endsWith('.png')?'image/png':name.endsWith('.html')?'text/html; charset=utf-8':name.endsWith('.css')?'text/css':'text/javascript');
         let asset=await readPresentationAsset(name);
@@ -771,7 +773,8 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
     switching=true;
   };
   server.cancelUpdate=()=>{switching=false;};
-  server.once('close',voice.disable);
+  if(environment)server.once('listening',()=>void voice.restore(async()=>(await environment.read()).roles.local));
+  server.once('close',voice.close);
   // In-process only (launcher stdout, tests); never part of an HTTP response.
   Object.defineProperty(server,'setupKey',{value:setupKey,enumerable:false});
   return server;

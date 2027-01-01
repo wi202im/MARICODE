@@ -2,6 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {createVoiceEngine} from './voice-engine.mjs';
 import {validCommand} from './voice-command.mjs';
 import {readBody} from './request-body.mjs';
+import {readVoicePreferences,saveVoicePreferences,validChoice} from './voice-preferences.mjs';
 
 async function jsonBody(req,res,limit){
  try{
@@ -14,31 +15,42 @@ const only=(obj,keys)=>Object.keys(obj).every(k=>keys.includes(k));
 const panelFields=['panel','provider','activation','version'];
 const reason=e=>['access','quota','timeout','unclear'].includes(e?.reason)?e.reason:'network';
 const owner=req=>createHash('sha256').update(JSON.stringify([req.headers.origin,req.headers.authorization])).digest('hex');
-const bounded=(n,max)=>Number.isInteger(n)&&n>=1&&n<=max;
 const validTurn=b=>only(b,[...panelFields,'requestId','text'])&&typeof b.requestId==='string'&&
  /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(b.requestId)&&typeof b.text==='string'&&!!b.text.trim()&&b.text.length<=4000;
 
-export function createVoiceService(updates,accountConfig,factory=provider=>createVoiceEngine(accountConfig,provider),idleMs,device=async()=>null){
+export function createVoiceService(updates,accountConfig,factory=provider=>createVoiceEngine(accountConfig,provider),idleMs,device=async()=>null,preferencesPath){
  const panels=new Map(),used=new Set();
  const deviceOf=req=>device((req.headers.authorization??'').slice(7));
  // A login refreshed while the panel is open has a new token but is still the same registered device.
  const mine=async(p,req)=>p.owner===owner(req)||!!p.device&&p.origin===req.headers.origin&&p.device===await deviceOf(req);
- let provider=null,engine,checking,activation,limit=50,idleMinutes=5;
- const status=()=>({live:!!provider,provider,limit,idleMinutes,used:used.size});
+ let provider=null,engine,checking,activation,problem,revision=0;
+ let preference={enabled:false,provider:null,limit:50,idleMinutes:5};
+ const status=()=>({live:!!provider,enabled:preference.enabled,checking:!!checking,reason:problem,
+  provider:preference.provider,limit:preference.limit,idleMinutes:preference.idleMinutes,used:used.size});
  function drop(p,why='expired'){
   if(!panels.delete(p.id))return;
   clearTimeout(p.orphan);clearTimeout(p.idle);
   p.controller.abort();
   for(const finish of p.watchers)finish(why);
  }
- function disable(why='inactive'){
-  checking?.abort();
+ function stop(why='inactive'){
+  revision++;
+  checking?.abort();checking=null;
   activation=engine=undefined;provider=null;
   for(const p of panels.values())drop(p,why);
  }
+ function save(value){
+  try{preference=saveVoicePreferences(preferencesPath,value);problem=undefined;return true;}
+  catch{problem='storage';return false;}
+ }
+ function disable(){
+  stop();
+  if(preference.enabled)return save({...preference,enabled:false,fingerprint:null});
+  return true;
+ }
  function resetIdle(p){
   clearTimeout(p.idle);
-  p.idle=setTimeout(()=>drop(p),idleMs??idleMinutes*60000);
+  p.idle=setTimeout(()=>drop(p),idleMs??preference.idleMinutes*60000);
   p.idle.unref();
  }
  // Losing the tab without a close request must release the CLI too. Polls never extend user activity.
@@ -57,36 +69,55 @@ export function createVoiceService(updates,accountConfig,factory=provider=>creat
   p.watchers.add(finish);
   res.once('close',()=>{clearTimeout(timer);p.watchers.delete(finish);});
  }
+ async function verify(choice,allowed,res){
+  const control=checking=new AbortController();
+  res?.once('close',()=>control.abort());
+  problem=undefined;
+  try{
+   if(!await allowed()||control.signal.aborted)return 409;
+   const next=factory(choice.provider);
+   const fingerprint=await next.check(control.signal);
+   if(!await allowed()||control.signal.aborted)return 409;
+   if(res){
+    if(!save({...choice,version:1,enabled:true,fingerprint}))return 500;
+   }else if(fingerprint!==choice.fingerprint){
+    problem='account';return 409;
+   }
+   activation=randomUUID();engine=next;provider=choice.provider;
+   return 200;
+  }catch(error){
+   if(control.signal.aborted)return 409;
+   problem=reason(error);return 502;
+  }finally{if(checking===control)checking=null;}
+ }
+ async function restore(allowed){
+  try{preference=readVoicePreferences(preferencesPath)??preference;}
+  catch{problem='storage';return;}
+  if(preference.enabled)await verify(preference,allowed);
+ }
  async function setup(req,res,allowed){
-  const before=activation,b=await jsonBody(req,res,512);
+  const before=revision,b=await jsonBody(req,res,512);
   if(res.headersSent)return;
   res.setHeader('Content-Type','application/json');
-  const reply=(code,reason)=>res.writeHead(code).end(JSON.stringify({...status(),reason}));
+  const reply=(code,reason=problem)=>res.writeHead(code).end(JSON.stringify({...status(),reason}));
   if(!b)return reply(400,'format');
-  if(only(b,['enabled'])&&b.enabled===false){disable();return reply(200);}
+  if(only(b,['enabled'])&&b.enabled===false)return reply(disable()?200:500);
   if(!only(b,['provider','limit','idleMinutes'])||!['codex','agy'].includes(b.provider))return reply(400,'format');
-  const cap=b.limit===undefined?limit:b.limit,minutes=b.idleMinutes===undefined?idleMinutes:b.idleMinutes;
-  if(!bounded(cap,1000)||!bounded(minutes,30))return reply(400,'limit');
-  if(!await allowed()||checking||activation!==before||res.destroyed)return reply(409,'changed');
-  disable();
-  const control=checking=new AbortController();
-  res.once('close',()=>control.abort());
-  try{
-   const next=factory(b.provider);
-   await next.check(control.signal);
-   if(!await allowed()||control.signal.aborted||res.destroyed)return reply(409,'changed');
-   activation=randomUUID();engine=next;provider=b.provider;limit=cap;idleMinutes=minutes;
-   reply(200);
-  }catch(error){
-   if(!res.destroyed)control.signal.aborted?reply(409,'changed'):reply(502,reason(error));
-  }finally{checking=null;}
+  const choice={limit:preference.limit,idleMinutes:preference.idleMinutes,...b};
+  if(!validChoice(choice))return reply(400,'limit');
+  if(checking||revision!==before||res.destroyed)return reply(409,'changed');
+  // Reconfiguration must never fall back to the old account on the next launch.
+  if(!disable())return reply(500);
+  const code=await verify(choice,allowed,res);
+  if(!res.destroyed)reply(code,code===409?'changed':problem);
  }
  function failed(p,why){
   if(!panels.has(p.id))return;
-  if(why==='access'||why==='quota')disable(why);
+  if(why==='access'||why==='quota'){stop(why);problem=why;}
   else drop(p,why);
  }
  async function serve(req,res,url,authorize,assets=updates){
+  const {limit,idleMinutes}=preference;
   const path=url.pathname;
   if(path==='/voice-control.mjs'||path==='/voice-control.css'){
    // A second device can update the channel between opening a panel and fetching
@@ -157,5 +188,5 @@ export function createVoiceService(updates,accountConfig,factory=provider=>creat
    if(!res.destroyed)fail(502,why);
   }finally{p.pending=false;}
  }
- return {serve,setup,disable:()=>disable(),status,get activation(){return activation;}};
+ return {serve,setup,restore,disable,close:()=>stop(),status,get activation(){return activation;}};
 }
