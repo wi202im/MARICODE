@@ -22,11 +22,11 @@ final class VoiceInput {
         SFSpeechRecognizer.requestAuthorization { [weak self] authorization in
             DispatchQueue.main.async {
                 guard let self, self.id == id else { return }
-                guard authorization == .authorized else { self.fail("시스템 설정에서 Maricode의 음성 인식 권한을 허용해 주세요."); return }
+                guard authorization == .authorized else { self.fail("음성 인식 권한을 확인하세요. 도움말 → 개인정보 보호 및 보안 안내 → 음성 입력"); return }
                 AVCaptureDevice.requestAccess(for: .audio) { [weak self] allowed in
                     DispatchQueue.main.async {
                         guard let self, self.id == id else { return }
-                        guard allowed else { self.fail("시스템 설정에서 Maricode의 마이크 권한을 허용해 주세요."); return }
+                        guard allowed else { self.fail("마이크 권한을 확인하세요. 도움말 → 개인정보 보호 및 보안 안내 → 음성 입력"); return }
                         guard NSApp.isActive else { self.fail("앱으로 돌아온 뒤 음성 입력을 다시 시작해 주세요."); return }
                         self.listen(id)
                     }

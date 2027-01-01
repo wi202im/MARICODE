@@ -26,6 +26,7 @@ final class MerryDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var stopping = false
     var received = ""
     let voiceInput = VoiceInput()
+    private lazy var privacyGuide = PrivacyGuide()
     var webView: WKWebView!
     let updateNotice = NSButton(title: "새 업데이트", target: nil, action: nil)
     let machineLabel = NSTextField(labelWithString: "이 Mac")
@@ -97,6 +98,7 @@ final class MerryDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         connectionIndicator.heightAnchor.constraint(equalToConstant: 7).isActive = true
         let computer = NSStackView(views: [connectionIndicator, machineLabel]); computer.spacing = 6; computer.alignment = .centerY
         updateNotice.isHidden = true; updateNotice.bezelStyle = .recessed; updateNotice.target = self; updateNotice.action = #selector(showAppUpdates)
+        appUpdater.onSecurityGuide = { [weak self] in self?.showPrivacyGuide() }
         appUpdater.onPrepare = { [weak self] version in
             guard let self, self.url != nil, !self.stopping, !self.quitting, let input = self.input else { return false }
             do { try input.fileHandleForWriting.write(contentsOf: Data(("feature-prepare " + version + "\n").utf8)); return true }
@@ -147,6 +149,7 @@ final class MerryDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         editMenu.addItem(withTitle: "모두 선택", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editItem.submenu = editMenu; menu.addItem(editItem)
         let helpItem = NSMenuItem(); let help = NSMenu(title: "도움말")
+        let privacyItem = help.addItem(withTitle: "개인정보 보호 및 보안 안내…", action: #selector(showPrivacyGuide), keyEquivalent: ""); privacyItem.target = self
         let accessItem = help.addItem(withTitle: "파일·폴더 접근 안내", action: #selector(showFileAccessHelp), keyEquivalent: ""); accessItem.target = self
         let guideItem = help.addItem(withTitle: "설치·사용 안내", action: #selector(openUserGuide), keyEquivalent: ""); guideItem.target = self
         let licenseItem = help.addItem(withTitle: "라이선스·소스 안내", action: #selector(openNotices), keyEquivalent: ""); licenseItem.target = self
@@ -524,14 +527,8 @@ final class MerryDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if let i = args.firstIndex(of: "--data-directory"), args.count > i + 1 { return args[i+1] }
         return defaultDataDirectory(support: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0], release: Bundle.main.object(forInfoDictionaryKey: "MARICODERelease") as? Bool == true)
     }
-    @objc func showFileAccessHelp() {
-        let guide = NSAlert(); guide.messageText = "파일·폴더 접근 허용 확인"
-        guide.informativeText = "macOS 접근 요청이 뜨면 요청한 앱과 폴더를 확인하고 필요한 범위만 허용하세요.\n\n이미 거절했다면 시스템 설정 → 개인정보 보호 및 보안 → 파일 및 폴더에서 요청한 앱의 해당 항목을 확인하세요. 실행 방식에 따라 Maricode 또는 실행 도구 이름으로 나타날 수 있습니다.\n\n목록에 없다면 작업 폴더를 다시 선택하세요. Finder의 정보 가져오기 → 공유 및 사용 권한, 외장 디스크 연결 상태도 확인하세요. 전체 디스크 접근 권한을 기본으로 요구하지 않습니다.\n\n허용 후 이 앱으로 돌아와 이전 작업의 저장·접수 상태를 먼저 확인하고 필요한 작업만 다시 시도하세요. 자동 재실행하지 않습니다. AI 도구 승인과 서버의 허용 경로는 별도이며 macOS 허용으로 해제되지 않습니다. 원격 접속 중이라면 파일이 있는 서버 Mac에서 확인하세요."
-        guide.addButton(withTitle: "확인"); guide.addButton(withTitle: "시스템 설정 열기")
-        if guide.runModal() == .alertSecondButtonReturn {
-            NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/System Settings.app"))
-        }
-    }
+    @objc func showPrivacyGuide() { privacyGuide.show(.launch) }
+    @objc func showFileAccessHelp() { privacyGuide.show(.files) }
     func chooseAgentBinary(_ agent: String) -> String? {
         let home = NSHomeDirectory()
         let candidates = installedAgentCandidates(agent, directories: [home + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", home + "/.npm-global/bin"])

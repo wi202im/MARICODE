@@ -78,6 +78,7 @@ final class UpdateInstallFlow {
 // No credentials, remote-server updates, app replacement, or Gatekeeper overrides.
 final class AppUpdateController: NSObject, URLSessionDownloadDelegate {
     var onAvailable: ((String?) -> Void)?
+    var onSecurityGuide: (() -> Void)?
     var onInstall: ((URL, UpdateRelease) -> Bool)?
     private var installing = false
     private var current: AppVersion
@@ -198,7 +199,7 @@ final class AppUpdateController: NSObject, URLSessionDownloadDelegate {
             let featureActions = NSStackView(views: [automatic, feature]); featureActions.spacing = 16
             let actions = NSStackView(views: [changes, check, download]); actions.spacing = 8
             progress.isIndeterminate = false; progress.minValue = 0; progress.maxValue = 100; progress.isHidden = true
-            let security = NSButton(title: "실행 차단·보안 설정 안내", target: self, action: #selector(openSecurity)); security.bezelStyle = .recessed
+            let security = NSButton(title: "개인정보 보호 및 보안 안내…", target: self, action: #selector(openSecurity)); security.bezelStyle = .recessed
             let stack = NSStackView(views: [heading, scope, versions, featureActions, featureState, state, progress, actions, detail, security])
             stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 14; stack.translatesAutoresizingMaskIntoConstraints = false
             w.contentView!.addSubview(stack)
@@ -235,12 +236,7 @@ final class AppUpdateController: NSObject, URLSessionDownloadDelegate {
         task = request; updateButtons(); request.resume()
     }
     @objc private func openChanges() { if let release { NSWorkspace.shared.open(release.page) } }
-    @objc private func openSecurity() {
-        let alert = NSAlert(); alert.messageText = "설치·업데이트 후 실행이 차단됐나요?"
-        alert.informativeText = "다운로드한 DMG의 ‘처음 실행 안내.html’에서 해당 버전의 설치 절차를 확인하세요. 공증본은 일반적인 다운로드 앱 확인창이 나올 수 있습니다. 공증 없는 버전은 개인정보 보호 및 보안의 ‘그래도 열기’가 필요할 수 있습니다. ‘손상된 앱’이나 악성 코드 경고가 나오면 실행을 중단하고 공식 배포 파일을 확인하세요. 앱이 대신 승인하거나 전체 보안 설정을 해제하지 않습니다."
-        alert.addButton(withTitle: "보안 설정 열기"); alert.addButton(withTitle: "닫기")
-        if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension")!) }
-    }
+    @objc private func openSecurity() { onSecurityGuide?() }
     @objc private func downloadOrOpen() {
         guard task == nil, !installing, !applying, preparing == nil, let release else { return }
         if let image {
