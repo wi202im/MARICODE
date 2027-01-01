@@ -1,8 +1,7 @@
-// @-mentions in the composer. Picking a file inserts "@path " as text; the AI reads the file itself (nothing is
-// attached). Conversation references come from the sidebar and are available before HAPI returns file matches.
+// @ searches the project's files. # searches the local conversation list only.
 export function mentionQuery(text,caret=text.length){
- const m=/(^|\s)@([^\s@]{0,200})$/.exec(String(text??'').slice(0,caret));
- return m?{term:m[2],start:caret-m[2].length-1}:null;
+ const m=/(?:^|\s)(@[^\s@]{0,200}|#[^\s@#]{0,200})$/.exec(String(text??'').slice(0,caret));
+ return m?{prefix:m[1][0],term:m[1].slice(1),start:caret-m[1].length}:null;
 }
 export function insertMention(text,caret,query,path,reference='@'+path){
  const before=text.slice(0,query.start),after=text.slice(caret).replace(/^\S*/,'');
@@ -13,7 +12,7 @@ export function createFileMentions({input,list,search,sessions=()=>[],delay=150,
  let items=[],buttons=[],active=0,timer=null,query=null,pending=false;
  const doc=input.ownerDocument;
  const current=()=>mentionQuery(input.value,input.selectionStart??input.value.length);
- function matches(now){return query&&query.start===now?.start&&query.term===now.term;}
+ function matches(now){return query&&query.start===now?.start&&query.prefix===now.prefix&&query.term===now.term;}
  function close(){
   clearTimer(timer);query=null;pending=false;items=[];buttons=[];
   if(list.dataset.owner!=='mention')return;
@@ -43,8 +42,11 @@ export function createFileMentions({input,list,search,sessions=()=>[],delay=150,
    const b=doc.createElement('button');b.type='button';b.id='mention-option-'+items.length;
    b.className='command-option mention-option';b.setAttribute('role','option');b.setAttribute('aria-selected','false');
    const name=doc.createElement('span');name.className='command-name';name.textContent=item.fileName;
-   const detail=doc.createElement('span');detail.className='command-description';detail.textContent=item.filePath||'프로젝트 폴더';
-   b.title=name.textContent+' · '+detail.textContent;
+   const detail=doc.createElement('span');detail.className='command-description';detail.textContent=item.filePath||(item.insert?'대화':'프로젝트 폴더');
+   b.title=[item.location,name.textContent,detail.textContent].filter(Boolean).join(' · ');
+   if(item.insert){
+    const dot=doc.createElement('span');dot.className='task-dot'+(item.dot?' '+item.dot:'');b.append(dot);
+   }
    b.append(name,detail);b.onmousedown=e=>e.preventDefault();b.onclick=()=>choose(item);
    items.push(item);buttons.push(b);group.append(b);
   }
@@ -54,11 +56,21 @@ export function createFileMentions({input,list,search,sessions=()=>[],delay=150,
  }
  function update(){
   close();query=current();if(!query)return;
-  const ticket=query;pending=true;
-  appendGroup('sessions','대화',sessions(ticket.term));
+  const ticket=query;
+  if(ticket.prefix==='#'){
+   const rows=sessions(ticket.term);
+   for(let i=0;i<rows.length;){
+    const location=rows[i].location,start=i++;
+    while(i<rows.length&&rows[i].location===location)i++;
+    appendGroup('sessions',location?location+' · 대화':'대화',rows.slice(start,i));
+   }
+   if(!items.length)close();
+   return;
+  }
+  pending=true;
   timer=setTimer(async()=>{
    let files=[];
-   try{files=await search(ticket.term);}catch{/* File search must not dismiss local conversations. */}
+   try{files=await search(ticket.term);}catch{/* Leave the file query in the draft. */}
    if(ticket!==query)return;
    if(!matches(current())){close();return;}
    pending=false;

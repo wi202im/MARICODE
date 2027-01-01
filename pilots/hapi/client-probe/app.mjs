@@ -18,7 +18,7 @@ import {renderConversation,renderTool,renderEdit} from './chat-render.mjs';
 import {formatDuration,describeTool,contextUsage,latestAnswer} from './chat-presentation.mjs';
 import {createCommandSuggest} from './composer-commands.mjs';
 import {createFileMentions} from './file-mentions.mjs';
-import {peerMessage,fromPeer,sessionMentions,sessionReference} from './session-links.mjs';
+import {peerMessage,fromPeer,sessionMentions,sessionReference,sessionCitations} from './session-links.mjs';
 import {turnAlerts,alertText,sessionWorking} from './turn-alerts.mjs';
 import {createBranchPin} from './branch-pin-ui.mjs';
 import {createFileTabs,fileErrorMessage} from './file-viewer.mjs';
@@ -103,7 +103,7 @@ async function api(path,{method='GET',body,signal,keepalive=false}={}){
 }
 const usagePanel=workspaceLayout?createUsagePanel({root:$('usage-info'),api,messages:()=>messages}):null;
 const attachmentComposer=workspaceLayout?createAttachmentComposer({form:$('send-form'),prompt:$('prompt'),context:()=>({id:sessionId,active:session?.active,connected,busy,pending:actions?.pending}),upload:(id,body)=>api(`/api/sessions/${id}/upload`,{method:'POST',body}),changed:()=>render(),notice}):null;
-const voiceInput=workspaceLayout?setupVoiceInput({form:$('send-form'),prompt:$('prompt'),context:()=>token&&sessionId||'',changed:()=>render()}):null;
+const voiceInput=workspaceLayout?setupVoiceInput({form:$('send-form'),prompt:$('prompt'),focus:focusPrompt,context:()=>token&&sessionId||'',changed:()=>render()}):null;
 const base=()=>`/api/sessions/${sessionId}`;
 
 // Native workspaces load bundled voice assets. Remote workspaces load verified updates.
@@ -305,8 +305,30 @@ function offerTerminal(command){
 }
 
 // Programmatic value changes (clear after send, handoff prefill, draft restore) fire no input event.
-let fittedPrompt=null;
-function fitPrompt(){const input=$('prompt');if(!input)return;fittedPrompt=input.value;input.style.height='auto';input.style.height=Math.min(input.scrollHeight,180)+'px';}
+let fittedPrompt=null,sessionEditor,loadingEditor;
+function focusPrompt(){(sessionEditor??$('prompt')).focus({preventScroll:true});}
+function resetSessionEditor(){
+ loadingEditor=null;sessionEditor?.destroy();sessionEditor=null;fittedPrompt=null;
+}
+function fitPrompt(){
+ const input=$('prompt');if(!input)return;
+ fittedPrompt=input.value;
+ if(sessionEditor){
+  if(input.value){sessionEditor.sync();return;}
+  // A final Backspace may be inside an editor update. Destroy only after it finishes.
+  const previous=sessionEditor;
+  queueMicrotask(()=>{if(previous===sessionEditor&&!input.value){resetSessionEditor();fitPrompt();}});
+  return;
+ }
+ input.style.height='auto';input.style.height=Math.min(input.scrollHeight,180)+'px';
+ if(!loadingEditor&&input.value.includes('](/sessions/')&&!sessionCitations(input.value).next().done){
+  const load=loadingEditor=import('/session-chips.mjs');
+  load.then(({mountSessionEditor})=>{
+   if(loadingEditor===load&&!sessionCitations(input.value).next().done)sessionEditor=mountSessionEditor(input);
+  }).catch(()=>{if(loadingEditor===load)notice('이름표를 불러오지 못해 대화 링크를 글자로 표시합니다.');})
+    .finally(()=>{if(loadingEditor===load)loadingEditor=null;});
+ }
+}
 function render(){
   if(workspaceLayout&&messages.length)$('messages').removeAttribute('data-empty');
   if(workspaceLayout&&$('prompt').value!==fittedPrompt)fitPrompt();
@@ -328,6 +350,7 @@ function render(){
   const inTerminal=session?.active&&session.agentState?.controlledByUser===true;
   $('session-state').textContent=!session?'상태 확인 중':!connected?'연결 끊김 · 표시된 내용은 마지막 확인 상태':!session.active?'실행 종료 · 메시지를 보내면 같은 세션으로 이어집니다':inTerminal?'터미널에서 사용 중 · 앱에서 보내면 세션이 앱으로 돌아옵니다':waiting?'승인 대기 · 아래 요청 내용을 확인해 주세요':session.thinking?'답변 작성 중':'실행 중 · 입력 대기';
   if($('copy-session-reference'))$('copy-session-reference').disabled=!session;
+  if(workspaceLayout)$('prompt').placeholder=session?.metadata?.flavor==='agy'?'다음 작업을 알려주세요…  @ 파일':'다음 작업을 알려주세요…  # 대화  @ 파일';
   if($('check-delegated'))$('check-delegated').hidden=!session||session.metadata?.flavor==='agy';
   if($('menu-terminal')){$('menu-terminal').hidden=!sessionTerminalEnabled||!session||session.metadata?.flavor==='agy';$('menu-terminal').disabled=terminalBusy||!connected;}
   if($('open-terminal')){$('terminal-controls').hidden=!sessionTerminalEnabled||session?.metadata?.flavor==='agy';$('open-terminal').disabled=terminalBusy||!connected||!session||inTerminal;$('terminal-state').textContent=inTerminal?'지금 터미널에서 이 세션을 쓰고 있습니다.':'';}
@@ -552,7 +575,7 @@ async function selectSession(id){
   voiceInput?.cancel();
   if(id!==sessionId&&fileTabs&&!fileTabs.confirmDiscard()){if($('session-select'))$('session-select').value=sessionId;return;}
   unseenDone.delete(id);if(workspaceLayout)$('messages').removeAttribute('data-empty');
-  rememberChat();importedHistory?.load(id,importHistorySupported);
+  rememberChat();resetSessionEditor();importedHistory?.load(id,importHistorySupported);
   if(workspaceLayout&&!taskCreating){$('new-task-panel').hidden=true;document.body.classList.remove('creating-workspace');}
   saveWorkspaceSession(sessionStorage,deviceStorage,deviceServerId,id);
   epoch++;refreshSerial++;fileSerial++;streamController?.abort();clearTimeout(refreshTimer);refreshTimer=null;
@@ -572,7 +595,7 @@ async function selectSession(id){
   }});
   const selectedEpoch=epoch;tab(false);render();void loadDelegations();await openStream(selectedEpoch);
   // Opening a conversation means typing next. Touch devices skip it (no surprise keyboard), and focus already in a field stays.
-  if(selectedEpoch===epoch&&workspaceLayout&&matchMedia('(pointer:fine)').matches&&!$('prompt').disabled&&!document.activeElement?.closest?.('input,textarea,select,[contenteditable="true"]'))$('prompt').focus({preventScroll:true});
+  if(selectedEpoch===epoch&&workspaceLayout&&matchMedia('(pointer:fine)').matches&&!$('prompt').disabled&&!document.activeElement?.closest?.('input,textarea,select,[contenteditable="true"]'))focusPrompt();
 }
 $('session-select').onchange=()=>selectSession($('session-select').value).catch(e=>notice(e.message));
 // A device registered at the server renews its 4-hour login before it ends, and once more if a request finds it ended.
@@ -595,7 +618,7 @@ function clearLogin(message,state='login-needed'){
   sessionTerminalEnabled=false;fileEditEnabled=false;$('terminal-offer')?.remove();attachmentComposer?.clearAll();usagePanel?.clear();questionDrafts.clear();chatDrafts.clear();if($('navigation-dialog'))closeNavigation();
   recovery?.stop();
   saveTabToken(sessionStorage,'',false);clearDeviceLogin(deviceStorage);deviceServerId='';
-  catalogSerial++;delegations={};peerSenders={};sessionCards.clear();firstPrompts.clear();alertSnapshots.clear();unseenDone.clear();catalogChecked=null;cardSignature='';sidebarSessions=[];fileMentions?.reset();
+  catalogSerial++;delegations={};peerSenders={};sessionCards.clear();firstPrompts.clear();alertSnapshots.clear();unseenDone.clear();catalogChecked=null;cardSignature='';sidebarSessions=[];fileMentions?.reset();resetSessionEditor();
   epoch++;refreshSerial++;fileSerial++;streamController?.abort();clearTimeout(refreshTimer);refreshTimer=null;token='';session=null;messages=[];connected=false;permissionActions=null;
   if(workspaceLayout){$('account-list').replaceChildren();$('account-host').textContent='연결 상태를 확인해 주세요.';$('account-notice').textContent='';}
   $('workspace').hidden=true;$('login').hidden=false;fileTabs?.clear();$('messages').replaceChildren();$('file-content').textContent='';$('prompt').value='';$('handoff-note').textContent='';attachmentComposer?.clear();showConnection(state);render();notice(message);
@@ -906,7 +929,7 @@ function renderWorkspace(){
      const dot=document.createElement('span');const status=rowStatus(c.state,c.unseenDone,c.peer);dot.className='task-dot'+(status.dot?' '+status.dot:'');
      // Use the exact sidebar rows, including its visibility filters, titles and ordering.
      if(!c.selected)mentions.push({id:c.config.id,title:c.title,location:inline?project.label:project.label+' / '+w.label,
-       detail:c.engine+' · '+status.label});
+       detail:c.engine+' · '+status.label,dot:status.dot});
      const text=document.createElement('span'),title=document.createElement('strong'),state=document.createElement('small');const when=relativeTime(c.updatedAt);title.textContent=c.title;state.textContent=c.engine+' · '+status.label+(when?' · '+when:'');text.append(title,state);
      // Pinned: an icon on every row (branches in its tooltip); only the open session spells them out. Orange = the open session is off its branches.
      if(c.config.branchPin){const summary=pinSummary(c.config.branchPin),off=c.selected&&branchPin?.sessionId===c.config.id&&branchPin.offBranch,icon=document.createElement('span');icon.className='task-pin-icon'+(off?' off':'');icon.append(navigationBranch());icon.title=(off?'고정 목록 밖 브랜치에 있습니다 · ':'고정한 브랜치 · ')+summary;icon.setAttribute('aria-label',icon.title);title.prepend(icon);

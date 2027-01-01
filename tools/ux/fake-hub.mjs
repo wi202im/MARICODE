@@ -68,7 +68,7 @@ export async function startFakeHub({project,port=0}){
    if(!rest)return send({session:session(id)});
    if(rest==='/messages'&&req.method==='GET')return send({messages:[...messages(id),...(sent.get(id)??[]),...(globalThis.uxExtra??[]).filter(m=>m.session===id)],page:{hasMore:false}});
    // Messages with attachments are echoed back so the sent bubble (thumbnail) can be checked.
-   if(rest==='/messages'&&req.method==='POST'){const body=JSON.parse(await text(req));if(body.attachments){const list=sent.get(id)??[];list.push(msg(100+list.length,'user',{type:'text',text:body.text,attachments:body.attachments},900,{localId:body.localId}));sent.set(id,list);posted.push(body);}return send({ok:true});}
+   if(rest==='/messages'&&req.method==='POST'){const body=JSON.parse(await text(req));if(body.attachments){const list=sent.get(id)??[];list.push(msg(100+list.length,'user',{type:'text',text:body.text,attachments:body.attachments},900,{localId:body.localId}));sent.set(id,list);}posted.push(body);return send({ok:true});}
    if(rest==='/upload'&&req.method==='POST'){
     const body=JSON.parse(await text(req));
     if(body.filename===globalThis.uxRejectUploadOnce){

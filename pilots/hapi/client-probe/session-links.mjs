@@ -4,10 +4,13 @@ const target=new RegExp(`^/sessions/(${uuid})$`),citation=new RegExp(String.raw`
 const plain=title=>title.replace(/\\([\\[\]])/g,'$1');
 export const sessionTarget=href=>target.exec(href)?.[1]??null;
 export const sessionReference=(id,title='')=>`[${title.replace(/[\s[\]\\]+/g,' ').trim()||id.slice(0,8)}](/sessions/${id})`;
-// Plain text with its session citations split out, for messages that are not rendered as Markdown.
+// Both the composer and sent messages use the same source offsets and session IDs.
+export function* sessionCitations(text){
+ for(const m of text.matchAll(citation))yield {from:m.index,to:m.index+m[0].length,id:m[2],title:plain(m[1])};
+}
 export function sessionParts(text){
  const parts=[];let start=0;
- for(const m of text.matchAll(citation)){if(m.index>start)parts.push(text.slice(start,m.index));parts.push({id:m[2],title:plain(m[1])});start=m.index+m[0].length;}
+ for(const {from,to,id,title} of sessionCitations(text)){if(from>start)parts.push(text.slice(start,from));parts.push({id,title});start=to;}
  if(start<text.length)parts.push(text.slice(start));
  return parts;
 }
@@ -37,12 +40,12 @@ export function peerResult(output){
  const text=resultText(output),m=accepted.exec(text);
  return m?{to:m[1],name:m[2],localId:m[3]??null,reply:text.includes('; its reply will be posted here')}:null;
 }
-// Entries for the composer's @ list. Titles have spaces but an @ term cannot, so both are compared without them.
+// Entries for the composer's # list. Search without spaces so multiword titles can match a single term.
 export function sessionMentions(sessions,term,max=Infinity){
  const flat=v=>v.toLowerCase().replace(/\s+/g,''),wanted=flat(term);
  const counts=new Map();
  for(const s of sessions)counts.set(s.title,(counts.get(s.title)??0)+1);
  return sessions.filter(s=>flat(s.title).includes(wanted)||flat(s.location??'').includes(wanted)).slice(0,max)
-  .map(s=>({fileName:s.title,filePath:[counts.get(s.title)>1&&s.id.slice(0,8),s.location||'대화',s.detail].filter(Boolean).join(' · '),
+  .map(s=>({fileName:s.title,location:s.location,dot:s.dot,filePath:[counts.get(s.title)>1&&s.id.slice(0,8),s.detail].filter(Boolean).join(' · '),
     fullPath:s.id,insert:sessionReference(s.id,s.title)}));
 }

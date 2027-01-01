@@ -8,7 +8,7 @@ A Mac workspace for Claude, Codex and Gemini (Antigravity) coding sessions, with
 
 **Access in 1.4.11** New sessions, including handoffs, start with per-tool approvals skipped. An agent can edit files and run commands without prompting. To require review, change Access in the composer before sending the first instruction. Existing and imported sessions keep their access settings.
 
-In Claude and Codex sessions, type `@` to reference another conversation and ask the agent to delegate work. The sidebar shows who is waiting and who is working. Registered projects can share runners, and branch changes check for active work across runners.
+In Claude and Codex sessions, the development version uses `#` to reference another conversation and `@` to select a file. Click a conversation name in the draft to open it. The published 1.4.11 build uses `@` for both. The sidebar shows who is waiting and who is working. Registered projects can share runners, and branch changes check for active work across runners.
 
 
 App, menu and Dock names use **Maricode**. The title bar shows the running version. The update window also shows the installed Mac app version. HAPI corresponding source is provided as a separate release attachment, with licenses and notices retained inside the app.

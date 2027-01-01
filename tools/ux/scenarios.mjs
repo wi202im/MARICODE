@@ -1,6 +1,11 @@
 // User tasks, written the way a person would try them. Each step names what the person wants;
 // the runner records clicks, whether the screen visibly reacted, errors and a screenshot.
 import {ids,sessionList} from './fake-hub.mjs';
+// Send a normal Enter, letting the browser suppress the character if the picker handled the key.
+async function composerEnter(ui){
+ for(const type of ['keyDown','keyUp'])await ui.send('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13,...(type==='keyDown'?{text:'\r'}:{})});
+ await ui.wait(160);
+}
 // The pinned summary is a non-interactive visual copy; elementFromPoint intentionally sees through it.
 async function expectPinnedPrompt(ui){
  const visible=await ui.evaluate("(()=>{const e=document.querySelector('.pinned-prompt'),s=document.getElementById('conversation-history');if(!e||e.hidden)return false;const r=e.getBoundingClientRect(),b=s.getBoundingClientRect();return getComputedStyle(e).display!=='none'&&r.width>20&&r.height>20&&r.height<140&&Math.abs(r.top-b.top)<2;})()");
@@ -454,15 +459,15 @@ export const scenarios=[
    const shown=await ui.evaluate("(()=>{const i=[...document.querySelectorAll('.bubble.user .sent-image img')].at(-1);return i.complete&&i.naturalWidth>0&&i.naturalWidth<=320&&i.src.startsWith('data:image/jpeg;base64,');})()");if(!shown)throw Error('썸네일 이미지가 표시되지 않음');
    const a=globalThis.uxHub.posted.at(-1)?.attachments?.[0];if(!a||a.path!=='/ux-uploads/image.png'||!(a.previewUrl?.length<=9000))throw Error('전송 메타데이터에 작은 썸네일·업로드 경로가 없음');
    if(await ui.evaluate("!document.querySelector('.attachment-list').hidden"))throw Error('보낸 뒤 첨부 초안이 남음');return {changes:1};}]]},
- {name:'@ 대화 목록과 사이드바',goal:'다른 대화를 같은 순서로 보고 종료·숨김 필터를 적용하며 파일과 구별한다',steps:[
-  ['종료된 세션을 숨기고 이름순으로 정렬한 다음 @ 입력',async ui=>{
+ {name:'# 대화 목록과 사이드바',goal:'다른 대화를 같은 순서로 보고 종료·숨김 필터를 적용하며 파일과 구별한다',steps:[
+  ['종료된 세션을 숨기고 이름순으로 정렬한 다음 # 입력',async ui=>{
    const length=sessionList.length,ended=globalThis.uxCodexEnded;
    try{
     globalThis.uxCodexEnded=true;
     for(let i=0;i<17;i++)sessionList.push({id:crypto.randomUUID(),label:'정산 검토 '+(17-i),hidden:i===0});
     await ui.login();await ui.wait(1200);
     await ui.evaluate("document.getElementById('display-ended').click();const sort=document.getElementById('display-sort');sort.value='name';sort.dispatchEvent(new Event('change'));true");
-    await ui.click('#prompt');await ui.type('@');
+    await ui.click('#prompt');await ui.type('#');
     await ui.wait(300);
     const ok=await ui.evaluate(`(()=>{
      const rows=[...document.querySelectorAll('#project-list .task[aria-current=false]')];
@@ -470,7 +475,7 @@ export const scenarios=[
      window.mentionIds=rows.map(r=>r.dataset.sessionId);
      return rows.length>15&&options.length===rows.length&&options.every((s,i)=>s.textContent===rows[i].querySelector('strong').textContent)
        &&!options.some(s=>['정산 검토 17','결제 API 리팩터링'].includes(s.textContent))
-       &&!!document.querySelector('.mention-files .command-name');
+       &&!document.querySelector('.mention-files');
     })()`);
     if(!ok)throw Error('대화 선택 목록의 범위·숨김·순서가 다르거나 파일 구분 누락');
    }finally{sessionList.splice(length);globalThis.uxCodexEnded=ended;}
@@ -482,8 +487,58 @@ export const scenarios=[
    if(!await ui.evaluate("document.getElementById('command-suggestions').scrollTop>0&&document.getElementById('command-suggestions').scrollWidth<=document.getElementById('command-suggestions').clientWidth"))throw Error('목록 스크롤 또는 너비 오류');
   }],
   ['선택한 대화의 참조만 초안에 입력',async ui=>{
-   await ui.key('Enter');
+   await composerEnter(ui);await ui.expectVisible('.session-chip a');
    if(!await ui.evaluate("document.getElementById('prompt').value.includes('/sessions/'+window.mentionIds[15]+')')&&document.getElementById('command-suggestions').hidden"))throw Error('다른 대화가 들어갔거나 초안이 사라짐');
+  }]
+ ]},
+ {name:'세션 이름표와 파일 참조',goal:'여러 세션을 한 메시지에서 지정하고 이동과 복귀 후 정확한 ID를 전송한다',session:ids.claude,steps:[
+  ['Markdown 제목과 파일 호출에 대화가 뜨지 않음',async ui=>{
+   await ui.click('#prompt');await ui.type('# 제목\n@');
+   await ui.expectVisible('.mention-files');
+   if(await ui.evaluate("!!document.querySelector('.mention-sessions')"))throw Error('파일 목록에 대화가 섞임');
+   await ui.key('Escape');
+   await ui.evaluate("const prompt=document.getElementById('prompt');prompt.value='';prompt.dispatchEvent(new Event('input',{bubbles:true}));true");
+   await ui.type('# ');if(!await ui.evaluate("document.getElementById('command-suggestions').hidden"))throw Error('제목 입력 중 후보가 남음');
+  }],
+  ['이름표 두 개와 파일 경로 함께 입력',async ui=>{
+   await ui.type('검토\n#결제');await composerEnter(ui);await ui.expectVisible('.session-chip a');
+   await ui.type('그리고 #릴리스');await ui.expectVisible('.mention-sessions');await composerEnter(ui);
+   await ui.type('비교해 줘 @app');await ui.expectVisible('.mention-files');await composerEnter(ui);
+   const expected=`# 검토\n[결제 API 리팩터링](/sessions/${ids.codex}) 그리고 [릴리스 노트 정리](/sessions/${ids.busy}) 비교해 줘 @src/app.mjs`;
+   if(await ui.evaluate("document.getElementById('prompt').value.trim()")!==expected)throw Error('입력한 문장과 전송 초안이 다름');
+   if(!await ui.evaluate("document.querySelectorAll('.session-chip').length===2&&!document.querySelector('.session-composer').textContent.includes('/sessions/')&&document.getElementById('prompt').value.includes('@src/app.mjs')"))throw Error('복수 이름표 또는 파일 경로 누락');
+  }],
+  ['이름표를 눌러 대화 열고 초안으로 복귀',async ui=>{
+   await ui.click('.session-chip a');await ui.wait(650);
+   if(!await ui.evaluate(`document.getElementById('session-select').value==='${ids.codex}'&&!document.querySelector('.session-chip')`))throw Error('이름표 이동 오류');
+   await ui.click(`[data-session-id="${ids.claude}"]`);await ui.wait(650);await ui.expectVisible('.session-chip a');
+   if(!await ui.evaluate("document.querySelectorAll('.session-chip').length===2"))throw Error('초안 이름표 복원 실패');
+  }],
+  ['이름표 하나만 제거하고 나머지 대화 ID를 전송',async ui=>{
+   await ui.click('.session-chip button');
+   if(!await ui.evaluate("document.querySelectorAll('.session-chip').length===1"))throw Error('이름표 제거 오류');
+   const before=globalThis.uxHub.posted.length;await composerEnter(ui);await ui.wait(700);
+   const text=globalThis.uxHub.posted.at(-1)?.text??'';
+   if(globalThis.uxHub.posted.length!==before+1||text.includes(ids.codex)||!text.includes(`[릴리스 노트 정리](/sessions/${ids.busy})`)||!text.includes('@src/app.mjs'))throw Error('전송한 대화나 파일이 선택과 다름');
+   if(!await ui.evaluate("!document.querySelector('.session-chip')&&!document.getElementById('prompt').value"))throw Error('전송 후 이름표가 남음');
+  }]
+ ]},
+ {name:'세션 이름표와 받아쓰기',goal:'모바일에서 이름표가 있는 초안에 받아쓰기 결과를 더하고 키보드 입력으로 전환한다',steps:[
+  ['좁은 화면에서 대화를 선택하고 모의 받아쓰기',async ui=>{
+   await ui.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+   await ui.send('Page.addScriptToEvaluateOnNewDocument',{source:`window.confirm=()=>true;window.SpeechRecognition=class{
+    start(){this.onstart();if(window.failVoice){this.onerror({error:'aborted'});return;}this.onresult({results:[[{transcript:'검토를 맡겨 줘'}]]});this.onend();}abort(){}
+   }`});
+   await ui.evaluate("location.reload();true");await ui.wait(850);await ui.login();await ui.wait(1000);
+   await ui.click('#prompt');await ui.type('#결제');await ui.click('.mention-sessions .mention-option');await ui.expectVisible('.session-chip a');
+   const before=globalThis.uxHub.posted.length;await ui.click('#voice-input');
+   if(globalThis.uxHub.posted.length!==before||!await ui.evaluate("document.querySelector('.session-composer').textContent.includes('검토를 맡겨 줘')&&!!document.querySelector('.session-chip')"))throw Error('받아쓰기가 이름표 초안에 추가되지 않음');
+  }],
+  ['받아쓰기 실패 후 키보드 입력으로 복귀',async ui=>{
+   await ui.evaluate('window.failVoice=true');await ui.click('#voice-input');await ui.click('#voice-keyboard');
+   if(!await ui.evaluate("!!document.activeElement.closest('.session-composer')"))throw Error('이름표가 있는 입력창으로 복귀 실패');
+   await ui.type(' 결과도 알려줘');
+   if(!await ui.evaluate("document.getElementById('prompt').value.includes('결과도 알려줘')&&!!document.querySelector('.session-chip')"))throw Error('이름표를 유지한 채 편집하지 못함');
   }]
  ]},
  {name:'파일을 지정해 요청하기',goal:'입력창에서 @로 파일을 골라 요청에 넣는다',session:ids.claude,steps:[
@@ -492,8 +547,8 @@ export const scenarios=[
    if(!await ui.evaluate("document.getElementById('prompt').value.trim()==='이 파일 봐줘 @src/app.mjs'"))throw Error('선택한 파일 경로가 입력되지 않음');
    return r;
   }]]},
- {name:'다른 세션에 맡기고 답변 받기',goal:'@로 다른 대화를 가리키고, 돌아온 답변을 내 메시지와 구분해 읽고, 그 대화로 건너간다',session:ids.claude,steps:[
-  ['“@결제” 입력',async ui=>{await ui.click('#prompt');return ui.type('이 작업을 맡겨줘 @결제');}],['Enter로 대화 고르기',async ui=>{const r=await ui.key('Enter');
+ {name:'다른 세션에 맡기고 답변 받기',goal:'#으로 다른 대화를 가리키고, 돌아온 답변을 내 메시지와 구분해 읽고, 그 대화로 건너간다',session:ids.claude,steps:[
+  ['“#결제” 입력',async ui=>{await ui.click('#prompt');return ui.type('이 작업을 맡겨줘 #결제');}],['Enter로 대화 고르기',async ui=>{const r=await ui.key('Enter');
    const value=await ui.evaluate("document.getElementById('prompt').value");if(!value.includes(`[결제 API 리팩터링](/sessions/${ids.codex})`))throw Error('참조가 들어가지 않음: '+value);return r;}],
   ['작성 중이면 결과 확인이 덮어쓰지 않음',async ui=>{await ui.click('세션 동작');await ui.click('#check-delegated');if(!(await ui.evaluate("document.getElementById('prompt').value")).includes('맡겨줘'))throw Error('작성 중인 내용이 사라짐');
    await ui.evaluate("(()=>{const p=document.getElementById('prompt');p.value='';p.dispatchEvent(new Event('input',{bubbles:true}));return true;})()");return {changes:1};}],

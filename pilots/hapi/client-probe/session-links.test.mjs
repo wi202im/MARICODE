@@ -17,17 +17,17 @@ test('only messages HAPI opens in its fixed form count as peer traffic',()=>{
  for(const extra of ['','- agentSessionId: `abc`\n'])assert.deepEqual(peerMessage(stamp+extra+'\n코드를 검토해 줘'),{kind:'request',title:'본체 [1]',id:other,text:'코드를 검토해 줘'});
  for(const own of ['Reply from peer 라고 답해 줘',`이전 답변: Reply from peer [a](/sessions/${id}):\n\nx`,'## Parent\n내 문서'])assert.equal(peerMessage(own),null);
 });
-test('@ finds sessions by title regardless of spaces and inserts a reference',()=>{
+test('# finds sessions by title regardless of spaces and inserts a reference',()=>{
  const list=[{id,title:'결제 API 리팩터링',detail:'Codex · 작업 중'},{id:other,title:'릴리스 노트',detail:''}];
- assert.deepEqual(sessionMentions(list,'결제api'),[{fileName:'결제 API 리팩터링',filePath:'대화 · Codex · 작업 중',fullPath:id,insert:`[결제 API 리팩터링](/sessions/${id})`}]);
+ assert.deepEqual(sessionMentions(list,'결제api'),[{fileName:'결제 API 리팩터링',filePath:'Codex · 작업 중',location:undefined,dot:undefined,fullPath:id,insert:`[결제 API 리팩터링](/sessions/${id})`}]);
  assert.equal(sessionMentions(list,'').length,2);assert.equal(sessionMentions(list,'없음').length,0);assert.equal(sessionMentions(list,'',1).length,1);
 });
-test('@ keeps the complete sidebar order, distinguishing projects and duplicate titles',()=>{
+test('# keeps the complete sidebar order, distinguishing projects and duplicate titles',()=>{
  const list=Array.from({length:21},(_,i)=>({id:String(i).padStart(8,'0')+'-0000-4000-8000-000000000000',
   title:i%2?'결제 점검':'검토 '+i,location:i>=19?'쇼핑몰 / 배송':'스토어',detail:'Codex · 작업 중'}));
  const rows=sessionMentions(list,'');
  assert.deepEqual(rows.map(x=>x.fullPath),list.map(s=>s.id));
- assert.match(rows[19].filePath,/쇼핑몰 \/ 배송/);
+ assert.equal(rows[19].location,'쇼핑몰 / 배송');
  assert.notEqual(rows[1].filePath,rows[3].filePath);
  assert.equal(sessionMentions(list,'결제점검').length,10);
  assert.deepEqual(sessionMentions(list,'배송').map(x=>x.fullPath),list.slice(-2).map(s=>s.id));
@@ -39,4 +39,13 @@ test('peer tool results name the exact target; anything else is not a delegation
  assert.deepEqual(peerCall('mcp__hapi__spawn_peer',{content:[{type:'text',text:`Spawned ${id} (새 일)`}]}),{to:id,name:'새 일',localId:null,reply:false});
  assert.equal(peerCall('mcp__hapi__ping_peer','Failed to ping peer: offline'),null);
  assert.equal(peerCall('Bash',`Spawned ${id} (새 일)`),null);assert.equal(peerCall('mcp__hapi__ping_peer',undefined),null);
+});
+
+test('chip ranges point to the selected references even with equal titles, multiline text and emoji',async()=>{
+ const {sessionCitations}=await import('./session-links.mjs');
+ const a=sessionReference(id,'결제'),b=sessionReference(other,'결제');
+ const text='🔎 '+a+'와\n'+b+' 비교';
+ const matches=[...sessionCitations(text)];
+ assert.deepEqual(matches.map(m=>[m.id,m.title,text.slice(m.from,m.to)]),[[id,'결제',a],[other,'결제',b]]);
+ assert.deepEqual([...sessionCitations('#결제 [가짜](/sessions/nope)')],[]);
 });

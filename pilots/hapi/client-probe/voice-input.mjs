@@ -37,7 +37,7 @@ export function browserVoiceAdapter(Recognition,emit){
  r.onerror=e=>{if(ended)return;if(stopping&&e.error==='aborted'){end();return;}ended=true;clearTimeout(timer);emit({type:'error',message:errors[e.error]??'브라우저 음성 인식에서 알 수 없는 오류가 발생했습니다. 기기 키보드의 받아쓰기를 이용하세요.'});};r.onend=end;
  return {start:()=>r.start(),stop(){if(ended||stopping)return;stopping=true;r.stop();if(!ended)timer=setTimeout(()=>{ended=true;try{r.abort();}catch{}clearTimeout(timer);emit({type:'end'});},2000);},abort(){ended=true;clearTimeout(timer);r.abort();}};
 }
-export function setupVoiceInput({form,prompt,context,changed,window:win=window,document:doc=document}){
+export function setupVoiceInput({form,prompt,context,changed,focus=()=>prompt.focus(),window:win=window,document:doc=document}){
  const bridge=win.webkit?.messageHandlers?.maricode,Recognition=win.SpeechRecognition??win.webkitSpeechRecognition;
  const button=doc.createElement('button');button.type='button';button.id='voice-input';button.title='음성 입력';button.setAttribute('aria-label','음성 입력 시작');button.setAttribute('aria-pressed','false');
  button.innerHTML='<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg>';
@@ -105,7 +105,7 @@ export function setupVoiceInput({form,prompt,context,changed,window:win=window,d
  const hideNotice=()=>{if(voice.active)return;clearTimeout(hintTimer);hintTimer=null;status.hidden=true;};
  dismiss.onclick=hideNotice;
  prompt.addEventListener('input',hideNotice);
- keyboard.onclick=()=>{voice.cancel();clearTimeout(hintTimer);status.hidden=false;keyboard.hidden=true;label.textContent='키보드의 마이크로 받아쓰기를 시작하세요.';prompt.focus();hintTimer=setTimeout(hideNotice,5000);};
+ keyboard.onclick=()=>{voice.cancel();clearTimeout(hintTimer);status.hidden=false;keyboard.hidden=true;label.textContent='키보드의 마이크로 받아쓰기를 시작하세요.';focus();hintTimer=setTimeout(hideNotice,5000);};
  cancel.onclick=()=>voice.cancel();
  doc.addEventListener('visibilitychange',()=>{if(doc.hidden)voice.cancel();});win.addEventListener('pagehide',()=>voice.cancel());
  form.addEventListener('submit',e=>{if(voice.active){e.preventDefault();e.stopImmediatePropagation();label.textContent='음성 입력을 먼저 마친 뒤 내용을 확인하고 보내세요.';}},true);
