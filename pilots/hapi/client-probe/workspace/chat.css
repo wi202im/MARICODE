@@ -177,3 +177,11 @@
 
 .file-pane-head .file-mode{flex:none;color:var(--dim);font-size:11px;padding:1px 6px;border:1px solid var(--border);border-radius:4px}
 .replayed-questions{border:1px dashed var(--border,#444);border-radius:6px;padding:8px 10px;margin-top:8px}.replayed-questions>summary{cursor:pointer;font-size:12px;color:var(--muted)}.replayed-questions>button{margin:8px 0 4px}.replayed-questions .permission-card{margin-top:8px}
+
+/* Keep conversation names and locations readable in the popover on narrow screens. */
+.mention-group::before{content:attr(aria-label);display:block;padding:5px 10px;font-size:12px;font-weight:600;color:var(--muted)}
+.mention-group+.mention-group{border-top:1px solid var(--border-strong);margin-top:4px}
+.mention-group .mention-option{display:grid;grid-template-columns:minmax(0,1fr);gap:2px;align-items:start;justify-items:start}
+.mention-group .command-name,.mention-group .command-description{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.mention-sessions .command-name{font-family:inherit;font-weight:500}
+.mention-files .mention-option{grid-template-columns:minmax(0,max-content) minmax(0,1fr);gap:10px;align-items:center}

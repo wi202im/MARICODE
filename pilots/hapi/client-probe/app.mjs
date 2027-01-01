@@ -47,7 +47,7 @@ const workspaceLayout=document.body.dataset.layout==='workspace';
 const chatDrafts=createChatDrafts(),questionDrafts=new Map();let permissionRenderKey='';
 function rememberChat(){chatDrafts.save(sessionId,{text:$('prompt').value,note:$('handoff-note').textContent});}
 let delegations={},peerSenders={};
-const sessionCards=new Map(),firstPrompts=new Map();let catalogSerial=0,catalogBusy=false,catalogChecked=null,cardSignature='';
+const sessionCards=new Map(),firstPrompts=new Map();let catalogSerial=0,catalogBusy=false,catalogChecked=null,cardSignature='',sidebarSessions=[];
 const collapsedProjects=new Set();
 // Theme is this device's choice (theme-init.js already applied it before paint); tell the Mac app window too.
 applyTheme(document,readTheme(deviceStorage));
@@ -595,7 +595,7 @@ function clearLogin(message,state='login-needed'){
   sessionTerminalEnabled=false;fileEditEnabled=false;$('terminal-offer')?.remove();attachmentComposer?.clearAll();usagePanel?.clear();questionDrafts.clear();chatDrafts.clear();if($('navigation-dialog'))closeNavigation();
   recovery?.stop();
   saveTabToken(sessionStorage,'',false);clearDeviceLogin(deviceStorage);deviceServerId='';
-  catalogSerial++;delegations={};peerSenders={};sessionCards.clear();firstPrompts.clear();alertSnapshots.clear();unseenDone.clear();catalogChecked=null;cardSignature='';
+  catalogSerial++;delegations={};peerSenders={};sessionCards.clear();firstPrompts.clear();alertSnapshots.clear();unseenDone.clear();catalogChecked=null;cardSignature='';sidebarSessions=[];fileMentions?.reset();
   epoch++;refreshSerial++;fileSerial++;streamController?.abort();clearTimeout(refreshTimer);refreshTimer=null;token='';session=null;messages=[];connected=false;permissionActions=null;
   if(workspaceLayout){$('account-list').replaceChildren();$('account-host').textContent='연결 상태를 확인해 주세요.';$('account-notice').textContent='';}
   $('workspace').hidden=true;$('login').hidden=false;fileTabs?.clear();$('messages').replaceChildren();$('file-content').textContent='';$('prompt').value='';$('handoff-note').textContent='';attachmentComposer?.clear();showConnection(state);render();notice(message);
@@ -875,7 +875,7 @@ function renderWorkspace(){
  $('project-empty').hidden=groups.length>0;
  const signature=JSON.stringify([cards,projectCatalog,selectedProject,query,busy,taskCreating,sidebarDisplay,[...collapsedProjects],!$('new-task-panel').hidden]);
  if(signature!==cardSignature){
-  cardSignature=signature;const nodes=[];
+  cardSignature=signature;const nodes=[],mentions=[];
   function header(key,label,path,count,selected,onselect,onadd,addLabel,kind,management){
    const section=document.createElement('section');section.className=kind+'-group';
    const expanded=!!query||!collapsedProjects.has(key),row=document.createElement('div');row.className='project-row';
@@ -904,6 +904,9 @@ function renderWorkspace(){
     for(const c of matches){
      const button=document.createElement('button');button.className='task';button.dataset.sessionId=c.config.id;button.title=[c.engine,c.state,...(c.peer?.lines??[]),c.config.project&&c.config.project!==w.path?'워크트리 '+c.config.project:'',c.config.id].filter(Boolean).join(' · ');button.setAttribute('aria-current',String(c.selected));button.disabled=busy||taskCreating;
      const dot=document.createElement('span');const status=rowStatus(c.state,c.unseenDone,c.peer);dot.className='task-dot'+(status.dot?' '+status.dot:'');
+     // Use the exact sidebar rows, including its visibility filters, titles and ordering.
+     if(!c.selected)mentions.push({id:c.config.id,title:c.title,location:inline?project.label:project.label+' / '+w.label,
+       detail:c.engine+' · '+status.label});
      const text=document.createElement('span'),title=document.createElement('strong'),state=document.createElement('small');const when=relativeTime(c.updatedAt);title.textContent=c.title;state.textContent=c.engine+' · '+status.label+(when?' · '+when:'');text.append(title,state);
      // Pinned: an icon on every row (branches in its tooltip); only the open session spells them out. Orange = the open session is off its branches.
      if(c.config.branchPin){const summary=pinSummary(c.config.branchPin),off=c.selected&&branchPin?.sessionId===c.config.id&&branchPin.offBranch,icon=document.createElement('span');icon.className='task-pin-icon'+(off?' off':'');icon.append(navigationBranch());icon.title=(off?'고정 목록 밖 브랜치에 있습니다 · ':'고정한 브랜치 · ')+summary;icon.setAttribute('aria-label',icon.title);title.prepend(icon);
@@ -922,6 +925,7 @@ function renderWorkspace(){
   }
   if(!nodes.length&&query){const empty=document.createElement('p');empty.className='list-state';empty.textContent='검색 결과가 없습니다.';nodes.push(empty);}
   $('project-list').replaceChildren(...nodes);
+  sidebarSessions=mentions;
  }
  $('session-count').textContent=String(groups.length);$('refresh-list').disabled=catalogBusy||busy||!token;
  // Only problems are shown; a healthy list keeps its last check time in the tooltip.
@@ -1539,10 +1543,14 @@ if(workspaceLayout){
   // Commands the chat cannot carry are still listed; sending one offers the terminal.
   const terminal=sessionTerminalEnabled?reported.filter(x=>typeof x?.name==='string'&&/^[a-zA-Z][\w.:-]{0,127}$/.test(x.name)&&!inChat.has(x.name.toLowerCase())).map(x=>({...x,description:'터미널에서 실행 · '+(x.description??x.name)})):[];
   return {commands:[...chat,...terminal],skills:s?.success?s.skills:[]};}}});
- fileMentions=fileTabs?createFileMentions({input:$('prompt'),list:$('command-suggestions'),search:async term=>{if(!sessionId)return [];
+ fileMentions=createFileMentions({input:$('prompt'),list:$('command-suggestions'),
   // Gemini has no tool that reads or messages another session, so a reference would mean nothing to it.
-  const sessions=session?.metadata?.flavor==='agy'?[]:sessionMentions(trialSessions.filter(s=>s.id!==sessionId).map(s=>{const p=sessionPresentation({...s,firstPrompt:firstPrompts.get(s.id)},sessionCards.get(s.id)?.snapshot);return {id:s.id,title:p.title,detail:[engineName(s.agent),p.state].join(' · ')};}),term);
-  const r=await api(base()+'/files?query='+encodeURIComponent(term)+'&limit=20').catch(()=>null);return [...(r?.success?r.files:[]).slice(0,12-sessions.length),...sessions];}}):null;
+  sessions:term=>!sessionId||!session||session.metadata?.flavor==='agy'?[]:sessionMentions(sidebarSessions,term),
+  search:async term=>{
+   if(!fileTabs||!sessionId)return [];
+   const r=await api(base()+'/files?query='+encodeURIComponent(term)+'&limit=20');
+   return r?.success?r.files:[];
+  }});
  bindComposerEnter({input:$('prompt'),form:$('send-form'),button:$('send')});
  finder=createFind({bar:$('find-bar'),input:$('find-input'),count:$('find-count'),scope:()=>$('messages')});$('find-close').onclick=()=>finder.close();
  const shortcuts=[['⌘K','명령 팔레트'],['⌘F','대화에서 찾기'],['Enter','메시지 보내기'],['Shift+Enter','줄바꿈'],['Esc','패널·팝업 닫기']];

@@ -1,6 +1,6 @@
 // User tasks, written the way a person would try them. Each step names what the person wants;
 // the runner records clicks, whether the screen visibly reacted, errors and a screenshot.
-import {ids} from './fake-hub.mjs';
+import {ids,sessionList} from './fake-hub.mjs';
 // The pinned summary is a non-interactive visual copy; elementFromPoint intentionally sees through it.
 async function expectPinnedPrompt(ui){
  const visible=await ui.evaluate("(()=>{const e=document.querySelector('.pinned-prompt'),s=document.getElementById('conversation-history');if(!e||e.hidden)return false;const r=e.getBoundingClientRect(),b=s.getBoundingClientRect();return getComputedStyle(e).display!=='none'&&r.width>20&&r.height>20&&r.height<140&&Math.abs(r.top-b.top)<2;})()");
@@ -454,8 +454,44 @@ export const scenarios=[
    const shown=await ui.evaluate("(()=>{const i=[...document.querySelectorAll('.bubble.user .sent-image img')].at(-1);return i.complete&&i.naturalWidth>0&&i.naturalWidth<=320&&i.src.startsWith('data:image/jpeg;base64,');})()");if(!shown)throw Error('썸네일 이미지가 표시되지 않음');
    const a=globalThis.uxHub.posted.at(-1)?.attachments?.[0];if(!a||a.path!=='/ux-uploads/image.png'||!(a.previewUrl?.length<=9000))throw Error('전송 메타데이터에 작은 썸네일·업로드 경로가 없음');
    if(await ui.evaluate("!document.querySelector('.attachment-list').hidden"))throw Error('보낸 뒤 첨부 초안이 남음');return {changes:1};}]]},
+ {name:'@ 대화 목록과 사이드바',goal:'다른 대화를 같은 순서로 보고 종료·숨김 필터를 적용하며 파일과 구별한다',steps:[
+  ['종료된 세션을 숨기고 이름순으로 정렬한 다음 @ 입력',async ui=>{
+   const length=sessionList.length,ended=globalThis.uxCodexEnded;
+   try{
+    globalThis.uxCodexEnded=true;
+    for(let i=0;i<17;i++)sessionList.push({id:crypto.randomUUID(),label:'정산 검토 '+(17-i),hidden:i===0});
+    await ui.login();await ui.wait(1200);
+    await ui.evaluate("document.getElementById('display-ended').click();const sort=document.getElementById('display-sort');sort.value='name';sort.dispatchEvent(new Event('change'));true");
+    await ui.click('#prompt');await ui.type('@');
+    await ui.wait(300);
+    const ok=await ui.evaluate(`(()=>{
+     const rows=[...document.querySelectorAll('#project-list .task[aria-current=false]')];
+     const options=[...document.querySelectorAll('.mention-sessions .command-name')];
+     window.mentionIds=rows.map(r=>r.dataset.sessionId);
+     return rows.length>15&&options.length===rows.length&&options.every((s,i)=>s.textContent===rows[i].querySelector('strong').textContent)
+       &&!options.some(s=>['정산 검토 17','결제 API 리팩터링'].includes(s.textContent))
+       &&!!document.querySelector('.mention-files .command-name');
+    })()`);
+    if(!ok)throw Error('대화 선택 목록의 범위·숨김·순서가 다르거나 파일 구분 누락');
+   }finally{sessionList.splice(length);globalThis.uxCodexEnded=ended;}
+  }],
+  ['좁은 화면에서 열여섯 번째 대화까지 키보드로 이동',async ui=>{
+   await ui.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+   for(let i=0;i<15;i++)await ui.send('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'ArrowDown',code:'ArrowDown',windowsVirtualKeyCode:40});
+   await ui.expectVisible('#mention-option-15.active');
+   if(!await ui.evaluate("document.getElementById('command-suggestions').scrollTop>0&&document.getElementById('command-suggestions').scrollWidth<=document.getElementById('command-suggestions').clientWidth"))throw Error('목록 스크롤 또는 너비 오류');
+  }],
+  ['선택한 대화의 참조만 초안에 입력',async ui=>{
+   await ui.key('Enter');
+   if(!await ui.evaluate("document.getElementById('prompt').value.includes('/sessions/'+window.mentionIds[15]+')')&&document.getElementById('command-suggestions').hidden"))throw Error('다른 대화가 들어갔거나 초안이 사라짐');
+  }]
+ ]},
  {name:'파일을 지정해 요청하기',goal:'입력창에서 @로 파일을 골라 요청에 넣는다',session:ids.claude,steps:[
-  ['입력창 누르기',ui=>ui.click('#prompt')],['“@app” 입력',ui=>ui.type('이 파일 봐줘 @app')],['Enter로 후보 고르기',ui=>ui.key('Enter')]]},
+  ['입력창 누르기',ui=>ui.click('#prompt')],['“@app” 입력',ui=>ui.type('이 파일 봐줘 @app')],['Enter로 후보 고르기',async ui=>{
+   const r=await ui.key('Enter');
+   if(!await ui.evaluate("document.getElementById('prompt').value.trim()==='이 파일 봐줘 @src/app.mjs'"))throw Error('선택한 파일 경로가 입력되지 않음');
+   return r;
+  }]]},
  {name:'다른 세션에 맡기고 답변 받기',goal:'@로 다른 대화를 가리키고, 돌아온 답변을 내 메시지와 구분해 읽고, 그 대화로 건너간다',session:ids.claude,steps:[
   ['“@결제” 입력',async ui=>{await ui.click('#prompt');return ui.type('이 작업을 맡겨줘 @결제');}],['Enter로 대화 고르기',async ui=>{const r=await ui.key('Enter');
    const value=await ui.evaluate("document.getElementById('prompt').value");if(!value.includes(`[결제 API 리팩터링](/sessions/${ids.codex})`))throw Error('참조가 들어가지 않음: '+value);return r;}],

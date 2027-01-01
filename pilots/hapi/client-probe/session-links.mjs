@@ -38,8 +38,11 @@ export function peerResult(output){
  return m?{to:m[1],name:m[2],localId:m[3]??null,reply:text.includes('; its reply will be posted here')}:null;
 }
 // Entries for the composer's @ list. Titles have spaces but an @ term cannot, so both are compared without them.
-export function sessionMentions(sessions,term,max=5){
+export function sessionMentions(sessions,term,max=Infinity){
  const flat=v=>v.toLowerCase().replace(/\s+/g,''),wanted=flat(term);
- return sessions.filter(s=>flat(s.title).includes(wanted)).slice(0,max)
-  .map(s=>({fileName:s.title,filePath:['대화',s.detail].filter(Boolean).join(' · '),fullPath:s.id,insert:sessionReference(s.id,s.title)}));
+ const counts=new Map();
+ for(const s of sessions)counts.set(s.title,(counts.get(s.title)??0)+1);
+ return sessions.filter(s=>flat(s.title).includes(wanted)||flat(s.location??'').includes(wanted)).slice(0,max)
+  .map(s=>({fileName:s.title,filePath:[counts.get(s.title)>1&&s.id.slice(0,8),s.location||'대화',s.detail].filter(Boolean).join(' · '),
+    fullPath:s.id,insert:sessionReference(s.id,s.title)}));
 }

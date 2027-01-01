@@ -22,6 +22,17 @@ test('@ finds sessions by title regardless of spaces and inserts a reference',()
  assert.deepEqual(sessionMentions(list,'결제api'),[{fileName:'결제 API 리팩터링',filePath:'대화 · Codex · 작업 중',fullPath:id,insert:`[결제 API 리팩터링](/sessions/${id})`}]);
  assert.equal(sessionMentions(list,'').length,2);assert.equal(sessionMentions(list,'없음').length,0);assert.equal(sessionMentions(list,'',1).length,1);
 });
+test('@ keeps the complete sidebar order, distinguishing projects and duplicate titles',()=>{
+ const list=Array.from({length:21},(_,i)=>({id:String(i).padStart(8,'0')+'-0000-4000-8000-000000000000',
+  title:i%2?'결제 점검':'검토 '+i,location:i>=19?'쇼핑몰 / 배송':'스토어',detail:'Codex · 작업 중'}));
+ const rows=sessionMentions(list,'');
+ assert.deepEqual(rows.map(x=>x.fullPath),list.map(s=>s.id));
+ assert.match(rows[19].filePath,/쇼핑몰 \/ 배송/);
+ assert.notEqual(rows[1].filePath,rows[3].filePath);
+ assert.equal(sessionMentions(list,'결제점검').length,10);
+ assert.deepEqual(sessionMentions(list,'배송').map(x=>x.fullPath),list.slice(-2).map(s=>s.id));
+ assert.equal(rows[19].insert,sessionReference(list[19].id,list[19].title));
+});
 test('peer tool results name the exact target; anything else is not a delegation',()=>{
  const id='11111111-1111-4111-8111-111111111111',local='ping-peer-22222222-2222-4222-8222-222222222222';
  assert.deepEqual(peerCall('mcp__hapi__ping_peer',[{type:'text',text:`Accepted for ${id} (resumed) (사무실 (2층)) localId=${local} — delivery shows in the recipient chat; its reply will be posted here`}]),{to:id,name:'사무실 (2층)',localId:local,reply:true});
