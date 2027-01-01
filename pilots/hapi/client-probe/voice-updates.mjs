@@ -1,9 +1,9 @@
 import {createPublicKey, randomUUID, verify} from 'node:crypto';
 import {readFile, rename, rm, writeFile} from 'node:fs/promises';
 
-const channel='https://raw.githubusercontent.com/wi202im/MARICODE/main/pilots/hapi/client-probe/';
-const file=name=>readFile(new URL(name,import.meta.url),'utf8');
-const pinnedKey=createPublicKey(await file('voice-public.pem.txt'));
+const channel='https://raw.githubusercontent.com/wi202im/MARICODE/main/pilots/hapi/client-probe/voice-v3/';
+const file=name=>readFile(new URL('voice-v3/'+name,import.meta.url),'utf8');
+const pinnedKey=createPublicKey(await readFile(new URL('voice-public.pem.txt',import.meta.url)));
 const maxBytes=256*1024;
 
 export function signedContent({api,version,js,css,prompt}){
@@ -11,7 +11,7 @@ export function signedContent({api,version,js,css,prompt}){
 }
 
 export function verifyModule(pkg,key=pinnedKey){
-  if(pkg.api!==2||!Number.isSafeInteger(pkg.version)||pkg.version<1||
+  if(pkg.api!==3||!Number.isSafeInteger(pkg.version)||pkg.version<1||
      ![pkg.js,pkg.css,pkg.prompt,pkg.signature].every(v=>typeof v==='string'&&v.length>0)||
      !verify(null,signedContent(pkg),key,Buffer.from(pkg.signature,'base64'))){
     throw Error('음성 모듈 서명 또는 호환 버전을 확인하지 못했습니다.');

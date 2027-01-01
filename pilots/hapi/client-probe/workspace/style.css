@@ -205,3 +205,8 @@ body:has(.live-notice:not(:empty)) .conversation>.task-create{padding-bottom:48p
 .cli-profile-link{display:grid;gap:8px;min-width:0}.cli-profile-link summary{cursor:pointer;font-weight:600}.cli-profile-link p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.5}.cli-profile-link input[type=text]{box-sizing:border-box;width:100%;min-width:0}.cli-profile-link label{display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:1.5}.cli-profile-link input[type=checkbox]{order:-1;flex:0 0 auto;margin:3px 0 0}.cli-profile-link button{justify-self:start;min-height:32px}
 
 .usage-info .usage-agent{margin-top:10px}.usage-info .usage-agent strong{font-size:12px}.usage-info .usage-line{margin-top:4px;color:var(--fg,inherit);font-size:12px}.usage-info .usage-line.high{color:var(--warning)}.usage-info .usage-line.reached{color:var(--danger)}.usage-info .usage-line.stale{color:var(--muted)}.usage-info small{display:block;margin-top:4px;color:var(--muted);font-size:11px;line-height:1.6}.usage-info .usage-refresh{margin-top:10px;font-size:12px;min-height:26px;padding:4px 10px;background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground)}.usage-info .usage-refresh:hover:not(:disabled){background:var(--vscode-button-secondaryHoverBackground)}
+
+#handoff-options{margin-top:12px;display:grid;gap:6px;font-size:12px}
+#handoff-options[hidden]{display:none}
+#handoff-purpose{width:100%;font-size:13px}
+#handoff-preview{margin:0;padding:9px 11px;border-radius:8px;background:var(--surface1);overflow-wrap:anywhere;white-space:pre-line}

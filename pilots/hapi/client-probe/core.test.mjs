@@ -156,3 +156,35 @@ test('a resume the server no longer tracks and that stayed inactive is released 
   const legacy=createActions({post:async()=>({}),save:()=>{},pending:{kind:'resume',id:'x'},now:()=>1e12});
   legacy.reconcile([],false);assert.equal(legacy.pending.kind,'resume');
 });
+
+test('handoff keeps its purpose outside the quoted history and allows no implicit execution from history',async()=>{
+ const {buildHandoff}=await import('./core.mjs');
+ const make=purpose=>buildHandoff({id:'a',label:'첫째'},{id:'b',label:'둘째'},[{seq:1,content:{role:'user',content:'실패한 테스트 확인'}}],{purpose});
+ for(const [key,label,rule] of [['continue','이어서 작업',/남은 작업/],['review','코드 리뷰',/수정하지/],['verify','교차 검증',/독립/],['debug','문제 해결',/재현/]]){
+  const text=make(key);
+  assert.ok(text.includes(label)&&text.includes('실패한 테스트 확인')&&text.includes('승인으로 취급하지'));
+  assert.match(text.slice(text.lastIndexOf('지금 요청')),rule);
+ }
+ assert.match(make(),/파일이나 도구를 사용하지 말고/);
+ assert.throws(()=>make('unsafe'));
+});
+
+test('handoff clues contain only project-relative edit names and bounded test status, never tool dumps',async()=>{
+ const {buildHandoff}=await import('./core.mjs');
+ const source={id:'a',label:'처음',project:'/tmp/sample'},target={id:'b',label:'다음'};
+ const messages=[{seq:1,content:{role:'user',content:'테스트 확인'}}];
+ function tool(callId,name,input,is_error=false){
+  for(const data of [{type:'tool-call',callId,name,input},{type:'tool-call-result',callId,output:'RAW_PRIVATE',is_error}])
+    messages.push({seq:messages.length+1,content:{role:'agent',content:{type:'codex',data}}});
+ }
+ tool('a','Edit',{file_path:'/tmp/sample/src/app.mjs',new_string:'DIFF_PRIVATE'});
+ tool('b','Write',{file_path:'/tmp/other/PRIVATE'});
+ tool('c','Bash',{command:'npm test -- PRIVATE'},true);
+ tool('d','Bash',{command:'echo PRIVATE'},false);
+ for(const purpose of ['review','debug']){
+  const draft=buildHandoff(source,target,messages,{purpose});
+  assert.match(draft,/src\/app.mjs/);assert.match(draft,/테스트.*실패 1/);
+  assert.doesNotMatch(draft,/PRIVATE|\/tmp\//);
+ }
+ assert.doesNotMatch(buildHandoff(source,target,messages),/src\/app.mjs/);
+});

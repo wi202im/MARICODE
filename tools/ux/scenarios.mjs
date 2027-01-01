@@ -11,7 +11,80 @@ async function expectPinnedPrompt(ui){
  const visible=await ui.evaluate("(()=>{const e=document.querySelector('.pinned-prompt'),s=document.getElementById('conversation-history');if(!e||e.hidden)return false;const r=e.getBoundingClientRect(),b=s.getBoundingClientRect();return getComputedStyle(e).display!=='none'&&r.width>20&&r.height>20&&r.height<140&&Math.abs(r.top-b.top)<2;})()");
  if(!visible)throw Error('상단 요약이 보이는 위치에 없음');return {changes:1};
 }
+async function voiceCommand(ui,words,intent){
+ globalThis.uxVoice.intent=intent;
+ await ui.evaluate("document.querySelector('#voice-control input').value="+JSON.stringify(words)+";true");
+ await ui.click('#voice-control form button');
+ await ui.wait(350);
+}
 export const scenarios=[
+ {name:'세션 넘기기 · 대화 모드',remote:true,goal:'두 번째 대화에 말로 검토를 맡기고 실제 전송 전 초안을 확인한다',steps:[
+  ['휴대폰에서 전체 대화 목록 열기',async ui=>{
+   await globalThis.uxVoice.configure('codex');
+   await ui.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+   await ui.send('Page.addScriptToEvaluateOnNewDocument',{source:"window.SpeechRecognition=class{start(){this.onstart();this.onresult({results:[[{transcript:'두 번째 대화에 코드 검토를 맡겨 줘'}]]});}stop(){this.onend();}abort(){}}"});
+   await ui.goto(globalThis.uxVoice.remote+'/workspace');await ui.login();await ui.wait(900);
+   await ui.click('#open-voice');await ui.click('.vc-filters button');
+   await ui.expectVisible('.vc-list button:nth-child(2)');
+  }],
+  ['말로 위임 초안 생성',async ui=>{
+   globalThis.uxVoice.intent={action:'delegate',index:2,text:'코드를 검토해 줘'};
+   await ui.click('.vc-mic');await ui.click('.vc-mic');await ui.wait(400);
+   if(!await ui.evaluate("document.querySelector('.vc-turn:last-child').textContent.includes('위임 초안')"))throw Error('위임 응답 누락');
+  }],
+  ['같은 대화에 이름표 유지, 작성 중인 내용 보호',async ui=>{
+   const before=globalThis.uxHub.posted.length;
+   await voiceCommand(ui,'3번한테 다시 맡겨 줘',{action:'delegate',index:3,text:'다시 검토해 줘'});
+   await ui.click('.vc-work');await ui.expectVisible('.session-chip a');
+   const draft=await ui.evaluate("document.getElementById('prompt').value");
+   if(!draft.includes(ids.codex)||draft.includes(ids.busy)||!draft.includes('코드를 검토')||await ui.evaluate("document.getElementById('session-select').value")!==ids.claude||globalThis.uxHub.posted.length!==before)throw Error('대상 또는 초안 보호 실패');
+   await ui.click('.vc-end');await globalThis.uxVoice.configure('');
+  }]
+ ]},
+ {name:'세션 넘기기 · 결과 모음',remote:true,goal:'받은 답변만 모아 보고 두 대화에 대한 비교 요청을 직접 검토한다',steps:[
+  ['위임 결과에서 실제 답변 확인',async ui=>{
+   await globalThis.uxVoice.configure('codex');
+   globalThis.uxExtra=[ids.codex,ids.busy].map((id,i)=>({session:ids.claude,id:'answer'+i,seq:80+i,localId:'ping-peer-result-'+i,createdAt:Date.now()+i,
+    content:{role:'user',content:{type:'text',text:'Reply from peer [예전 이름](/sessions/'+id+'):\n\n검토 의견 '+(i+1)}}}));
+   await ui.login();await ui.wait(950);await ui.click('#open-voice');await ui.click('맡긴 작업');
+   await ui.expectVisible('.vc-list .vc-outcome');
+   if(!await ui.evaluate("document.querySelectorAll('.vc-outcome').length===2&&document.querySelector('.vc-list').textContent.includes('검토 의견 2')"))throw Error('결과 카드 누락');
+  }],
+  ['답변만 선택, 내용은 해석 요청에서 제외',async ui=>{
+   await voiceCommand(ui,'답변 온 것만 보여 줘',{action:'delegations',filter:'replied'});
+   if(globalThis.uxVoice.transcript!=='답변 온 것만 보여 줘'||!await ui.evaluate("document.querySelectorAll('.vc-list:not(.vc-retired) .vc-outcome').length===2"))throw Error('답변 필터 또는 명령 분리 실패');
+  }],
+  ['번호 두 개로 비교 초안 작성',async ui=>{
+   try{
+    const before=globalThis.uxHub.posted.length;
+    await voiceCommand(ui,'1번과 2번의 의견을 비교해 줘',{action:'compare',index:1,otherIndex:2});
+    await ui.click('.vc-work');await ui.expectVisible('.session-chip a');
+    const draft=await ui.evaluate("document.getElementById('prompt').value");
+    if(!draft.includes(ids.codex)||!draft.includes(ids.busy)||!draft.includes('inspect_peer')||draft.includes('검토 의견')||globalThis.uxHub.posted.length!==before)throw Error('비교 초안 오류');
+    await ui.click('.vc-end');
+   }finally{globalThis.uxExtra=null;await globalThis.uxVoice.configure('');}
+  }]
+ ]},
+ {name:'세션 넘기기 · 인계 목적',runner:true,goal:'코드 리뷰를 선택하면 해당 목적과 범위가 새 세션 초안으로 한 번만 전달된다',steps:[
+  ['인계 목적을 코드 리뷰로 설정',async ui=>{
+   const runner=globalThis.uxRunner;
+   globalThis.uxHandoffs=[];
+   runner.target=async()=>({project:globalThis.uxProject});
+   runner.projects=async()=>[{key:'demo',label:'예시',path:globalThis.uxProject}];
+   runner.task=async input=>{globalThis.uxHandoffs.push(input);return {state:'created',session:{id:ids.codex}};};
+   await ui.login();await ui.wait(900);await ui.click('세션 동작');await ui.click('#menu-handoff');
+   await ui.expectVisible('#handoff-purpose');
+   if(!await ui.evaluate("(()=>{const e=document.getElementById('handoff-purpose');if(e.value!=='summary'||e.options.length!==5)return false;e.value='review';e.dispatchEvent(new Event('change'));return document.getElementById('handoff-preview').textContent.includes('수정하지');})()"))throw Error('목적 미리보기 누락');
+  }],
+  ['인계용 대화 생성 후 초안만 준비',async ui=>{
+   try{
+    const before=globalThis.uxHub.posted.length;
+    await ui.evaluate("const prepare=document.getElementById('new-handoff');prepare.click();prepare.click();true");await ui.wait(1250);
+    const draft=await ui.evaluate("document.getElementById('prompt').value");
+    if(!draft.includes('코드 리뷰')||!draft.includes('src/file-viewer.mjs')||!draft.includes(ids.codex)||!draft.includes(ids.claude)||globalThis.uxHandoffs.length!==1||globalThis.uxHub.posted.length!==before)throw Error('인계 생성 횟수 또는 초안 오류');
+   }finally{for(const key of ['target','projects','task'])delete globalThis.uxRunner[key];}
+  }]
+ ]},
  {name:'기능 업데이트 전 초안 보호',goal:'서버 버전이 바뀌어도 작성 중인 내용은 보관하며 빈 화면에서만 새 버전을 연다',session:ids.claude,remote:true,steps:[
   ['입력 전에는 전환 가능',async ui=>{
    if(!await ui.evaluate('window.maricodeCanUpdate()'))throw Error('빈 입력에서 전환이 차단됨');

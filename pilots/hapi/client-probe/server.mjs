@@ -64,7 +64,7 @@ export function allowedRoute(method,url,sessionId) {
 export function createServer({cleanStart=false,appReset=null,pairing,deviceLogins,desktopAccess,upstream,sessionId,sessions=[{id:sessionId,label:"Codex 시험"}],origins=[],voiceUpdates,voiceFactory,voiceIdleMs,handoffTarget,taskTarget,accountConfig,accountCandidates={},environmentPath,runnerConfig,runnerService=runnerConfig?createRunnerSetup(runnerConfig):null,registrationService=accountConfig?createAccountRegistration(accountConfig,accountCandidates):null,accountsService=accountConfig?createAccounts(accountConfig):null,usageService=accountConfig?createUsageLimits(accountConfig):null,setupKey=randomBytes(32).toString('hex')}) {
   if(runnerConfig&&(runnerConfig.accountConfig!==accountConfig||new URL(runnerConfig.hubUrl).origin!==new URL(upstream).origin))throw Error('Runner must use the displayed account configuration and Hub');
   if(runnerConfig&&(handoffTarget||taskTarget))throw Error('Runner workspace cannot use a different fixed task target');
-  const voice=createVoiceService(voiceUpdates??createVoiceUpdates({cache:environmentPath&&join(dirname(environmentPath),'voice-v2.json')}),accountConfig,voiceFactory,voiceIdleMs,async token=>deviceLogins?.device(token)??null,environmentPath&&environmentPath+'.voice.json');
+  const voice=createVoiceService(voiceUpdates??createVoiceUpdates({cache:environmentPath&&join(dirname(environmentPath),'voice-v3.json')}),accountConfig,voiceFactory,voiceIdleMs,async token=>deviceLogins?.device(token)??null,environmentPath&&environmentPath+'.voice.json');
   // Only the bundled panel runs next to the native Mac bridge.
   const desktopVoice=createVoiceUpdates();
   const environment=environmentPath?createEnvironment(environmentPath):null;

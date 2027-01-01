@@ -167,3 +167,16 @@ test('a Codex feature that no longer exists is skipped, but a missing execution 
  await mode('renamed');const before=await calls();
  await assert.rejects(engine.check(ac.signal),{reason:'access'});assert.equal(await calls(),before,'app-server never starts');
 });
+
+test('voice schema restricts new intents to specific peers or read-only result filters',()=>{
+ const good=[{action:'delegate',index:2,text:'변경 검토해 줘'},{action:'delegate',query:'결제',text:'확인'},
+  {action:'delegations'},{action:'delegations',filter:'replied'},{action:'delegations',filter:'waiting'},
+  {action:'compare',index:1,otherIndex:2},{action:'compare'},{action:'open',filter:'approval'}];
+ for(const cmd of good)assert.deepEqual(parseCommand(JSON.stringify(cmd)),cmd);
+ for(const cmd of [{action:'delegate',text:'아무나'},{action:'delegate',index:1},{action:'delegate',index:1,text:'/sessions/extra'},
+   {action:'delegations',query:'배포'},{action:'delegations',filter:'approval'},{action:'compare',index:1},
+   {action:'compare',index:2,otherIndex:2},{action:'compare',index:1,otherIndex:-2},{action:'list',filter:'replied'},
+   {action:'draft',otherIndex:1,text:'x'},{action:'open',filter:'approval',index:2},{action:'compare',query:'전체'}]){
+   assert.throws(()=>parseCommand(JSON.stringify(cmd)),{reason:'unclear'});
+ }
+});

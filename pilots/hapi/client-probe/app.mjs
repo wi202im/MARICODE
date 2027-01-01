@@ -18,7 +18,7 @@ import {renderConversation,renderTool,renderEdit} from './chat-render.mjs';
 import {formatDuration,describeTool,contextUsage,latestAnswer} from './chat-presentation.mjs';
 import {createCommandSuggest} from './composer-commands.mjs';
 import {createFileMentions} from './file-mentions.mjs';
-import {peerMessage,fromPeer,sessionMentions,sessionReference,sessionCitations} from './session-links.mjs';
+import {peerMessage,fromPeer,sessionMentions,sessionReference,sessionCitations,delegatedResults,peerDraft} from './session-links.mjs';
 import {turnAlerts,alertText,sessionWorking} from './turn-alerts.mjs';
 import {createBranchPin} from './branch-pin-ui.mjs';
 import {createFileTabs,fileErrorMessage} from './file-viewer.mjs';
@@ -36,7 +36,7 @@ import {sessionPresentation,sessionTitle,workspaceHierarchy,workspaceChrome,inli
 import {createHistory} from './history.mjs';
 import {createGitReview} from './git-review.mjs';
 import {toolViews,requestSnapshot,createPermissionActions,permissionChoices} from './workflow.mjs';
-import {archiveSnapshot,archiveMatches,createActions,messageView,relativePath,createSSEDecoder,buildHandoff,confirmedDraft,handoffExcerpt,readTabToken,saveTabToken} from './core.mjs';
+import {archiveSnapshot,archiveMatches,createActions,messageView,relativePath,createSSEDecoder,buildHandoff,handoffPurposes,confirmedDraft,handoffExcerpt,readTabToken,saveTabToken} from './core.mjs';
 const deviceStorage=(()=>{try{return window.localStorage;}catch{return null;}})();
 const $=id=>document.getElementById(id);
 const navigationBranch=()=>icon('git-branch');
@@ -44,6 +44,17 @@ const navigationIcon=name=>icon({plus:'add',folder:'folder',workspace:'git-branc
 const pageVersion=document.querySelector('meta[name="maricode-version"]')?.content;
 const versionHeaders=/^\d+\.\d+\.\d+$/.test(pageVersion)?{'X-Maricode-Version':pageVersion}:{};
 const workspaceLayout=document.body.dataset.layout==='workspace';
+const handoffChoice=$('handoff-purpose');
+const selectedPurpose=()=>handoffChoice?.value||'summary';
+function previewHandoff(){
+ if(!handoffChoice)return;
+ const purpose=selectedPurpose();
+ $('handoff-preview').textContent=handoffPurposes[purpose].request+(purpose==='summary'?'':'\n확인된 편집 경로와 테스트 명령 실행 횟수가 있으면 초안에 포함합니다. 새 세션의 액세스도 확인하세요.');
+}
+if(handoffChoice){
+ for(const [value,{label}] of Object.entries(handoffPurposes))handoffChoice.add(new Option(label,value));
+ handoffChoice.onchange=previewHandoff;previewHandoff();
+}
 const chatDrafts=createChatDrafts(),questionDrafts=new Map();let permissionRenderKey='';
 function rememberChat(){chatDrafts.save(sessionId,{text:$('prompt').value,note:$('handoff-note').textContent});}
 let delegations={},peerSenders={};
@@ -163,9 +174,42 @@ if(workspaceLayout){
     });
   }
 
-  async function openVoiceTarget({action,id,text},signal){
+  async function voiceDelegations(filter,signal){
+    const source=sessionId,mine=epoch;
+    if(!source||!token||!connected)throw Error('먼저 작업 대화를 열어 주세요.');
+    // Only read the selected conversation. Do not wake or message the peers.
+    const [history,overview,config]=await Promise.all([
+      api(base()+'/messages?limit=200',{signal}),
+      filter==='replied'?null:api('/api/delegations?session='+source,{signal}).catch(()=>null),
+      api('/config',{signal})
+    ]);
+    signal.throwIfAborted();
+    const visible=new Set(config.sessions.filter(s=>!s.hidden).map(s=>s.id));
+    if(epoch!==mine||!visible.has(source)||!token)throw Error('대화를 다시 확인해 주세요.');
+    const rows=voiceRows().filter(r=>r.id!==source&&visible.has(r.id));
+    const waiting=overview?.states?.[source]?.waiting??[];
+    return {rows:delegatedResults(rows,history.messages,waiting,filter),partial:!!history.page?.hasMore,
+      unavailable:filter!=='replied'&&!overview};
+  }
+
+  async function openVoiceTarget({action,id,text,otherId},signal){
     if(!token||busy||taskCreating||voiceInput?.active||!trialSessions.some(item=>item.id===id)){
       throw Error('작업 상태가 바뀌었습니다. 목록을 다시 확인해 주세요.');
+    }
+    const peer=action==='delegate'||action==='compare';
+    if(peer){
+      const mine=epoch,source=sessionId;
+      if(!source||!connected||session?.id!==source||session.metadata?.flavor==='agy')throw Error('Claude 또는 Codex 대화에서 요청해 주세요.');
+      const config=await api('/config',{signal});
+      signal.throwIfAborted();
+      const visible=new Set(config.sessions.filter(s=>!s.hidden).map(s=>s.id));
+      if(mine!==epoch||!token||!connected||!visible.has(source)||voiceInput?.active||taskCreating)throw Error('작업 상태가 바뀌었습니다. 다시 확인해 주세요.');
+      const rows=voiceRows().filter(r=>r.id!==source&&visible.has(r.id));
+      const draft=peerDraft({action,id,otherId,text},rows);
+      putVoiceDraft(draft);
+      workspaceDrawer(false);workspacePanel('chat');fileTabs?.show(null);
+      const name=key=>rows.find(r=>r.id===key).title;
+      return {title:name(id),text:action==='compare'?'#'+name(id)+' · #'+name(otherId):text};
     }
     const expected=epoch+Number(id!==sessionId);
     if(id!==sessionId)await selectSession(id);
@@ -189,15 +233,16 @@ if(workspaceLayout){
     if(action==='result'){
       return {title:$('title').textContent,text:latestAnswer(messages)??'현재 이력에 표시할 답변이 없습니다.'};
     }
-    if(action==='draft'){
-      const prompt=$('prompt');
-      if(prompt.value||attachmentComposer?.count||actions?.pending||busy||prompt.readOnly){
-        throw Error('작성 중인 내용이나 처리 중인 요청을 먼저 확인해 주세요.');
-      }
-      prompt.value=text;
-      prompt.dispatchEvent(new Event('input',{bubbles:true}));
-      notice('지시 대상과 내용을 확인한 뒤 보내세요.');
+    if(action==='draft')putVoiceDraft(text);
+  }
+  function putVoiceDraft(text){
+    const prompt=$('prompt');
+    if(prompt.value||attachmentComposer?.count||actions?.pending||busy||prompt.readOnly||prompt.disabled||!$('new-task-panel').hidden){
+      throw Error('작성 중인 내용이나 처리 중인 요청을 먼저 확인해 주세요.');
     }
+    prompt.value=text;
+    prompt.dispatchEvent(new Event('input',{bubbles:true}));
+    notice('지시 대상과 내용을 확인한 뒤 보내세요.');
   }
 
   async function loadVoice(version){
@@ -264,6 +309,7 @@ if(workspaceLayout){
       closeVoice=showVoice({
         // The panel asks for these only when the user acts, so its buttons count as use too.
         context:()=>epoch,current:()=>sessionId,rows:()=>{touch();return voiceRows();},open:(...args)=>{touch();return openVoiceTarget(...args);},
+        delegated:(...args)=>{touch();return voiceDelegations(...args);},
         closed:()=>{release();closeVoice=null;},
         dictating:()=>voiceInput.active,recognition:voiceInput.recognition,recognize:voiceInput.command,interpretText
       },info,{});
@@ -340,6 +386,11 @@ function render(){
   $('check-handoff').disabled=busy||!connected;
   $('new-handoff').disabled=!!session?.resumeUnconfirmed||handoffEnabled&&!['none','created'].includes(handoffState)||busy||!connected||!session||session.thinking||!!actions?.pending||Object.keys(session?.agentState?.requests??{}).length>0;
   if(workspaceLayout)$('handoff-controls').hidden=!handoffEnabled&&!runnerHandoff&&!relation?.parentId;
+  if(handoffChoice){
+   $('handoff-options').hidden=!handoffEnabled&&!runnerHandoff;
+   $('menu-handoff').hidden=!session||$('handoff-options').hidden;
+   handoffChoice.disabled=busy||taskCreating;
+  }
  $('parent-session').hidden=!relation?.parentId;$('parent-session').disabled=busy;
   $('lineage').textContent=relation?.parentId?`별도 인계 세션 · 출처: ${trialSessions.find(s=>s.id===relation.parentId)?.label??relation.parentId}. 원래 native 세션을 이어가는 것이 아닙니다. 맥락 전송은 별도입니다.`:'';
   $('older').disabled=loadingHistory||!connected||!history.hasMore||history.limited||messages.length>=1000;
@@ -576,6 +627,7 @@ async function selectSession(id){
   if(id!==sessionId&&fileTabs&&!fileTabs.confirmDiscard()){if($('session-select'))$('session-select').value=sessionId;return;}
   unseenDone.delete(id);if(workspaceLayout)$('messages').removeAttribute('data-empty');
   rememberChat();resetSessionEditor();importedHistory?.load(id,importHistorySupported);
+  if(handoffChoice&&id!==sessionId){handoffChoice.value='summary';previewHandoff();}
   if(workspaceLayout&&!taskCreating){$('new-task-panel').hidden=true;document.body.classList.remove('creating-workspace');}
   saveWorkspaceSession(sessionStorage,deviceStorage,deviceServerId,id);
   epoch++;refreshSerial++;fileSerial++;streamController?.abort();clearTimeout(refreshTimer);refreshTimer=null;
@@ -680,16 +732,17 @@ $('retry-message').onclick=async()=>{
 $('handoff').onclick=async()=>{
   if($('handoff').disabled)return;
   if($('prompt').value.trim()){notice('입력 중인 메시지를 먼저 보내거나 지워 주세요.');return;}
-  const mine=epoch,source=trialSessions.find(s=>s.id===sessionId),target=trialSessions.find(s=>s.id!==sessionId);
+  const mine=epoch,source=trialSessions.find(s=>s.id===sessionId),target=trialSessions.find(s=>s.id!==sessionId),purpose=selectedPurpose();
   busy=true;render();
   try{
     if(!target)throw Error('전달할 다른 시험 세션이 없습니다.');
     await refresh();if(mine!==epoch)return;
     if(session.thinking||actions.pending)throw Error('현재 요청이 끝난 뒤 맥락을 준비해 주세요.');
     const report=handoffExcerpt(messages),hasOlder=history.hasMore||history.limited;
-    const text=buildHandoff(source,target,messages,{hasOlder,limited:history.limited});
+    const text=buildHandoff(source,target,messages,{hasOlder,limited:history.limited,purpose});
     await selectSession(target.id);
     if(sessionId!==target.id||!token)return;
+    if(hasTargetDraft()){notice('대상 대화의 기존 초안을 유지했습니다.');return;}
     $('prompt').value=text;
     $('handoff-note').textContent=`${source.label} → ${target.label} · 불러온 텍스트 ${report.loaded}개 중 ${report.included}개 포함, ${report.omitted}개 생략, ${report.truncated}개 일부 잘림. ${hasOlder?'아직 포함하지 않은 이전 이력도 있습니다.':'처음까지 조회한 이력에서 발췌했습니다.'} 내용을 확인·수정한 뒤 보내기를 누르세요. 아직 전송하지 않았습니다.`;
     notice('전달 초안을 준비했습니다. 세션을 바꾸거나 새로고침하면 초안은 지워집니다.');
@@ -794,10 +847,13 @@ window.addEventListener('offline',()=>{if(token&&!paused){connected=false;showCo
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&token&&!paused&&connectionState!=='denied')refresh().catch(e=>notice(e.message));});
 
 $('parent-session').onclick=()=>{const parent=trialSessions.find(s=>s.id===sessionId)?.parentId;if(parent)selectSession(parent).catch(e=>notice(e.message));};
+function hasTargetDraft(){
+ return !!($('prompt').value||attachmentComposer?.count||actions?.pending||voiceInput?.active);
+}
 async function prepareNewHandoff(checkOnly=false){
  if($(checkOnly?'check-handoff':'new-handoff').disabled)return;
  if($('prompt').value.trim()){notice('작성 중인 메시지를 먼저 보내거나 비워 주세요.');return;}
- const mine=epoch,source=trialSessions.find(s=>s.id===sessionId);busy=true;render();
+ const mine=epoch,source=trialSessions.find(s=>s.id===sessionId),purpose=selectedPurpose();busy=true;render();
  try{
   await refresh();if(mine!==epoch)return;
   if(session.thinking||actions.pending||Object.keys(session.agentState?.requests??{}).length)throw Error('현재 작업이 끝난 뒤 인계해 주세요.');
@@ -810,11 +866,12 @@ async function prepareNewHandoff(checkOnly=false){
   if(mine!==epoch)return;
   const config=await api('/config');sessionTerminalEnabled=config.sessionTerminal===true;fileEditEnabled=config.fileEdit===true;if(mine!==epoch)return;allSessionEntries=config.sessions;trialSessions=config.sessions.filter(s=>!s.hidden);
   $('session-select').replaceChildren(...trialSessions.map(s=>{const o=document.createElement('option');o.value=s.id;o.textContent=s.label;return o;}));
-  const target=result.session,text=buildHandoff(source,target,original,{hasOlder,limited});
+  const target=result.session,text=buildHandoff(source,target,original,{hasOlder,limited,purpose});
   await selectSession(target.id);if(sessionId!==target.id||!token)return;
+  if(hasTargetDraft()){notice('대상 대화의 기존 초안을 유지했습니다.');return;}
   $('prompt').value=text;
   const report=handoffExcerpt(original);
-  $('handoff-note').textContent=`새 인계 세션 · ${source.label} → ${target.label} · 텍스트 ${report.included}개 포함, ${report.omitted}개 생략, ${report.truncated}개 일부 잘림. 아직 전송하지 않았습니다. 내용을 검토하고 보내기를 누르세요.`;
+  $('handoff-note').textContent=`${handoffPurposes[purpose].label} · ${source.label} → ${target.label} · 텍스트 ${report.included}개 포함, ${report.omitted}개 생략, ${report.truncated}개 일부 잘림. 아직 전송하지 않았습니다. 내용을 검토하고 보내기를 누르세요.`;
   notice('출처별 인계 세션은 하나만 만듭니다. 같은 요청은 기존 인계 세션을 엽니다.');
  }catch(e){if(mine===epoch){await refresh().catch(()=>{});notice(e.message+' 인계 생성 결과 확인으로 조회할 수 있습니다.');}}finally{busy=false;render();}
 }
@@ -822,17 +879,22 @@ async function prepareNewHandoff(checkOnly=false){
 // check flow); the excerpt is only placed in the composer for review, never sent automatically.
 const handoffPlaceholder='00000000-0000-4000-8000-000000000000';
 async function prepareRunnerHandoff(){
- if($('new-handoff').disabled||taskCreating)return;
- if($('prompt').value.trim()){notice('작성 중인 메시지를 먼저 보내거나 비워 주세요.');return;}
+ if($('new-handoff').disabled||taskCreating||busy)return;
+ if(hasTargetDraft()){notice('작성 중인 메시지나 첨부를 먼저 확인해 주세요.');return;}
  if(taskPending()){notice('확인되지 않은 새 대화 생성 요청이 있습니다. 새 대화 화면에서 결과를 먼저 확인하세요. 새로 만들지 않았습니다.');return;}
- try{await refresh();}catch{}
+ const mine=epoch,purpose=selectedPurpose();
+ busy=true;render();
+ try{await refresh();}catch{notice('최신 대화를 확인하지 못해 인계하지 않았습니다.');return;}
+ finally{busy=false;render();}
+ if(mine!==epoch||!connected||!token||taskPending()||hasTargetDraft()||$('new-handoff').disabled)return;
+ if(claudeImportPanel?.pending){notice('확인이 필요한 가져오기 요청이 있어 인계하지 않았습니다. 새 대화 화면에서 가져오기 결과를 먼저 확인하세요.');return;}
  if(!session||session.thinking||actions.pending||Object.keys(session.agentState?.requests??{}).length){notice('현재 작업이 끝난 뒤 인계해 주세요.');return;}
  const source=trialSessions.find(s=>s.id===sessionId),agent=session.metadata?.flavor==='codex'?'claude':'codex',project=projectCatalog.find(p=>p.path===source?.project);
  if(!source||!project){notice('이 대화의 프로젝트를 찾지 못해 인계하지 않았습니다.');return;}
- let text;try{text=buildHandoff(source,{id:handoffPlaceholder,label:'새 인계 세션'},messages,{hasOlder:history.hasMore||history.limited,limited:history.limited});}catch(e){notice(e.message);return;}
+ let text;try{text=buildHandoff(source,{id:handoffPlaceholder,label:'새 인계 세션'},messages,{hasOlder:history.hasMore||history.limited,limited:history.limited,purpose});}catch(e){notice(e.message);return;}
  const request={requestId:crypto.randomUUID(),agent,project:project.key,handoffFrom:source.id,workspace:{mode:'current'}};
- try{sessionStorage.setItem('maricode-handoff:'+request.requestId,JSON.stringify({text,source:source.label,report:handoffExcerpt(messages)}));sessionStorage.setItem(taskPendingKey,JSON.stringify(request));}catch{notice('요청을 보관하지 못해 인계하지 않았습니다.');return;}
- if(claudeImportPanel?.pending){notice('확인이 필요한 가져오기 요청이 있어 인계하지 않았습니다. 새 대화 화면에서 가져오기 결과를 먼저 확인하세요.');return;}
+ const {included,omitted,truncated}=handoffExcerpt(messages);
+ try{sessionStorage.setItem('maricode-handoff:'+request.requestId,JSON.stringify({text,source:source.label,purpose,report:{included,omitted,truncated}}));sessionStorage.setItem(taskPendingKey,JSON.stringify(request));}catch{notice('요청을 보관하지 못해 인계하지 않았습니다.');return;}
  // createTask is a no-op while the new-session panel is in import mode.
  draftSessionMode='new';draftContinue=true;await createTask(false);
  if(taskPending())notice('인계 세션 생성 결과를 확인하지 못했습니다. 새 대화 화면의 결과 확인을 눌러 주세요. 다시 만들지 않습니다.');
@@ -1355,9 +1417,10 @@ async function createTask(checkOnly){
   notice('세션을 열었습니다. '+settingsNote);
   let handoff=null;try{handoff=JSON.parse(sessionStorage.getItem('maricode-handoff:'+request.requestId));sessionStorage.removeItem('maricode-handoff:'+request.requestId);}catch{}
   if(handoff?.text){
+   if(!token||sessionId!==result.session.id||hasTargetDraft()){notice('인계 대상이나 기존 초안을 확인해 주세요. 입력창을 바꾸지 않았습니다.');return;}
    const label=trialSessions.find(s=>s.id===result.session.id)?.label??'새 인계 세션';
-   $('prompt').value=handoff.text.replace(`대상: 새 인계 세션 (${handoffPlaceholder})`,`대상: ${label} (${result.session.id})`);
-   const r=handoff.report??{};$('handoff-note').textContent=`새 인계 세션 · ${handoff.source} → ${request.agent==='codex'?'Codex':'Claude'} · 텍스트 ${r.included??'?'}개 포함, ${r.omitted??'?'}개 생략, ${r.truncated??'?'}개 일부 잘림. 아직 전송하지 않았습니다. 내용을 검토하고 보내기를 누르세요.`;
+   $('prompt').value=handoff.text.replace(`대상: 새 인계 세션 (${handoffPlaceholder})`,()=>`대상: ${label} (${result.session.id})`);
+   const r=handoff.report??{};$('handoff-note').textContent=`${handoffPurposes[handoff.purpose]?.label??'맥락 요약'} · ${handoff.source} → ${request.agent==='codex'?'Codex':'Claude'} · 텍스트 ${r.included??'?'}개 포함, ${r.omitted??'?'}개 생략, ${r.truncated??'?'}개 일부 잘림. 아직 전송하지 않았습니다. 내용을 검토하고 보내기를 누르세요.`;
    notice('인계용 새 세션을 열고 최근 대화 일부를 입력창에 넣었습니다. 원래 세션은 그대로이며 파일·도구 결과·승인은 전달하지 않습니다.');
   }
   $('prompt').focus();
@@ -1758,6 +1821,10 @@ async function stopTurn(done='중지를 요청했습니다. 이미 바뀐 파일
 if($('stop'))$('stop').onclick=()=>stopTurn();
 if($('open-terminal'))$('open-terminal').onclick=()=>openSessionTerminal();
 if($('menu-terminal'))$('menu-terminal').onclick=()=>openSessionTerminal();
+if($('menu-handoff'))$('menu-handoff').onclick=()=>{
+ revealInPanel('handoff-controls');
+ handoffChoice.focus({preventScroll:true});
+};
 if($('copy-session-reference'))$('copy-session-reference').onclick=async()=>{const config=trialSessions.find(s=>s.id===sessionId);if(!config)return;
  try{await navigator.clipboard.writeText(sessionReference(sessionId,sessionPresentation({...config,firstPrompt:firstPrompts.get(sessionId)},session).title));notice('참조를 복사했습니다. 다른 대화의 입력창에 붙여 넣으면 그 AI가 이 대화를 찾아 읽을 수 있습니다.');}catch{notice('참조를 복사하지 못했습니다.');}};
 // A reply HAPI was waiting for is lost when this session's CLI restarts, so the person can ask for a read-only check.

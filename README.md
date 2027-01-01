@@ -10,6 +10,8 @@ A Mac workspace for Claude, Codex and Gemini (Antigravity) coding sessions, with
 
 In Claude and Codex sessions, the development version uses `#` to reference another conversation and `@` to select a file. Click a conversation name in the draft to open it. The published 1.4.11 build uses `@` for both. The sidebar shows who is waiting and who is working. Registered projects can share runners, and branch changes check for active work across runners.
 
+The development version also lets you draft a delegation by voice, see replies and outstanding requests in the current conversation, and prepare a comparison of two conversations. Choose a summary, continuation, code review, independent check, or troubleshooting when handing off to another agent. Review the draft and access settings before sending. These voice commands require an updated Mac host.
+
 
 App, menu and Dock names use **Maricode**. The title bar shows the running version. The update window also shows the installed Mac app version. HAPI corresponding source is provided as a separate release attachment, with licenses and notices retained inside the app.
 

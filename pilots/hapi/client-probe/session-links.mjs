@@ -29,6 +29,37 @@ export function peerMessage(text){
 }
 // Every message another conversation sent carries this id prefix (pingPeer.ts); a person's own message never does.
 export const fromPeer=localId=>typeof localId==='string'&&localId.startsWith('ping-peer-');
+// The latest delivered outcome and a newer outstanding request can coexist.
+// Resolve names from the current visible catalog, never from a quoted title.
+export function delegatedResults(rows,messages,waiting,filter='all'){
+ const allowed=new Map(rows.map(r=>[r.id,r])),byId=new Map();
+ for(const m of messages.slice().reverse()){
+  if(m.content?.role!=='user'||!fromPeer(m.localId))continue;
+  const body=m.content.content,peer=peerMessage(typeof body==='string'?body:body?.text);
+  if(!peer||peer.kind==='request'||!allowed.has(peer.id)||byId.has(peer.id))continue;
+  const text=peer.text.trim();
+  byId.set(peer.id,{...allowed.get(peer.id),ended:peer.kind==='ended',
+   reply:text.length>600?text.slice(0,600)+'…':text,at:m.createdAt});
+ }
+ for(const id of waiting){
+  if(allowed.has(id))byId.set(id,{...byId.get(id)??allowed.get(id),waiting:true});
+ }
+ return [...byId.values()].filter(r=>filter==='replied'?r.reply&&!r.ended:filter==='waiting'?r.waiting:true);
+}
+export function peerDraft(target,rows){
+ const ref=id=>{
+  const peer=rows.find(r=>r.id===id);
+  if(!peer||!sessionTarget('/sessions/'+id))throw Error('대화 목록이 바뀌었어요. 대상을 다시 확인해 주세요.');
+  return sessionReference(id,peer.title);
+ };
+ if(target.action==='compare'&&target.id!==target.otherId){
+  return ref(target.id)+' 및 '+ref(target.otherId)+' 두 대화의 의견을 비교해 줘. 이 대화에 도착한 답변을 우선 사용하고 부족하면 inspect_peer로만 확인해 줘. 공통점, 차이점, 근거와 권장안을 정리해 줘. 다른 대화를 깨우거나 메시지를 보내지 마.';
+ }
+ if(target.action==='delegate'&&target.text?.trim()&&!target.text.includes('/sessions/')){
+  return ref(target.id)+' 이 대화에 다음 작업을 맡기고 답변을 여기로 받아 줘.\n'+target.text.trim();
+ }
+ throw Error('맡길 대화와 요청을 다시 확인해 주세요.');
+}
 // An accepted ping_peer/spawn_peer result (startHappyServer.ts). `reply`: HAPI will post the answer back here.
 const accepted=new RegExp(String.raw`^(?:Accepted for|queued to|steered to|Spawned) (${uuid})(?: \(resumed\))? \((.*?)\)(?: localId=(ping-peer-[\w-]+)| *(?=;|$))`);
 export const resultText=o=>typeof o==='string'?o:Array.isArray(o)?o.map(b=>b?.text??'').join('\n'):o?.content!==undefined?resultText(o.content):'';

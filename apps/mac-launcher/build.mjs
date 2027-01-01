@@ -36,12 +36,13 @@ async function copySources(relative){
   if(item.name.startsWith('.')||item.name==='node_modules'||item.name.endsWith('.test.mjs'))continue;
   if(item.isSymbolicLink())throw Error('Source symlink is not packaged');
   // Everything under vendor/ is shipped as vendored (fonts, icons, library builds).
-  if(item.isDirectory()){if(relative.split('/').includes('vendor')||['connections','setup','workspace','vendor'].includes(item.name))await copySources(join(relative,item.name));}
+  if(relative==='pilots/hapi/client-probe'&&['voice-control.mjs','voice-control.css'].includes(item.name))continue; // API 2 download channel only
+  if(item.isDirectory()){if(relative.split('/').includes('vendor')||['connections','setup','workspace','vendor','voice-v3'].includes(item.name))await copySources(join(relative,item.name));}
   else if(/\.(mjs|js|html|css|webmanifest|png|svg|ttf)$/.test(item.name))await copyFile(join(source,item.name),join(target,item.name));
  }
 }
 await copySources('pilots/hapi/client-probe');
-for(const name of ['voice-public.pem.txt','voice-channel.txt']){
+for(const name of ['voice-public.pem.txt','voice-v3/voice-channel.txt']){
  const relative=join('pilots/hapi/client-probe',name);
  await copyFile(join(root,relative),join(destination,relative));
 }

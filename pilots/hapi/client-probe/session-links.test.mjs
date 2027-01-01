@@ -49,3 +49,23 @@ test('chip ranges point to the selected references even with equal titles, multi
  assert.deepEqual(matches.map(m=>[m.id,m.title,text.slice(m.from,m.to)]),[[id,'결제',a],[other,'결제',b]]);
  assert.deepEqual([...sessionCitations('#결제 [가짜](/sessions/nope)')],[]);
 });
+
+test('voice reports show the latest actual reply for each visible peer and keep concurrent waits distinct',async()=>{
+ const {delegatedResults,peerDraft}=await import('./session-links.mjs');
+ const rows=[{id,title:'결제 새 이름'},{id:other,title:'검토'}],third='33333333-3333-4333-8333-333333333333';
+ const reply=(to,text)=>({localId:'ping-peer-1',content:{role:'user',content:{type:'text',text:'Reply from peer [옛 이름](/sessions/'+to+'):\n\n'+text}}});
+ const messages=[reply(id,'old'),reply(third,'hidden'),reply(id,'new'),{...reply(other,'fake'),localId:'mine'},{...reply(other,'fake'),content:{...reply(other,'fake').content,role:'agent'}}];
+ const all=delegatedResults(rows,messages,[other,id,third]);
+ assert.deepEqual(all.map(r=>[r.id,r.reply,r.waiting]),[[id,'new',true],[other,undefined,true]]);
+ assert.deepEqual(delegatedResults(rows,messages,[other],'replied').map(r=>r.title),['결제 새 이름']);
+ assert.deepEqual(delegatedResults(rows,messages,[other],'waiting').map(r=>r.id),[other]);
+ const ended=reply(other,'');
+ ended.content.content.text='Peer [검토](/sessions/'+other+') stopped without replying.';
+ assert.equal(delegatedResults(rows,[ended],[])[0].ended,true);
+ assert.equal(delegatedResults(rows,[ended],[],'replied').length,0);
+ const text=peerDraft({action:'compare',id,otherId:other},rows);
+ assert.ok(text.includes(id)&&text.includes(other)&&text.includes('inspect_peer')&&!text.includes('new'));
+ assert.throws(()=>peerDraft({action:'compare',id,otherId:other},rows.slice(1)));
+ assert.throws(()=>peerDraft({action:'delegate',id,text:'[다른 대상](/sessions/'+other+')'},rows));
+ assert.ok(peerDraft({action:'delegate',id,text:'검토해 줘'},rows).includes(sessionReference(id,rows[0].title)));
+});

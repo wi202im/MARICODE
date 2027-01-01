@@ -79,6 +79,7 @@ let runnerBase=null;
 async function runnerServiceBase(){if(runnerBase)return runnerBase;const removed=new Set(),managed=globalThis.uxManaged=[];
  const runnerService={workspace:async()=>sessionList.filter(s=>!removed.has(s.id)).map(s=>({...s,project})),navigation:async()=>({sessions:{},removed:[]}),
   manage:async(auth,input)=>{managed.push(input);if(input.action==='remove')removed.add(input.id);return {ok:true};},runSessionMutation:async fn=>fn()};
+ globalThis.uxRunner=runnerService;
  const server=createServer({upstream:hub.url,runnerService,environmentPath});await new Promise(r=>server.listen(0,'127.0.0.1',r));globalThis.uxRunnerServer=server;return runnerBase=`http://127.0.0.1:${server.address().port}`;}
 const chrome=await launchChrome({profile:join(temp,'chrome'),port:9400+Number(part??0)*40+Math.floor(Math.random()*40)});
 const results=[];
