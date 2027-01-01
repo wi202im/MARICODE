@@ -2,15 +2,15 @@
 
 A Mac workspace for Claude, Codex and Gemini (Antigravity) coding sessions, with a remote web client.
 
-**Maricode 1.4.11** [Download the Apple Silicon Mac DMG](https://github.com/wi202im/MARICODE/releases/download/v1.4.11/MARICODE-1.4.11-arm64.dmg) or see the [release notes, sources and checksums](https://github.com/wi202im/MARICODE/releases/tag/v1.4.11). HAPI 0.37.2 and Node are included.
+**Maricode 1.4.12** [Download the Apple Silicon Mac DMG](https://github.com/wi202im/MARICODE/releases/download/v1.4.12/MARICODE-1.4.12-arm64.dmg) or see the [release notes, sources and checksums](https://github.com/wi202im/MARICODE/releases/tag/v1.4.12). HAPI 0.37.2 and Node are included.
 
-**AI conversation mode** now remembers your choice across restarts. After upgrading, open **이 Mac의 설정… → 음성 및 대화 → AI 대화 모드**, select Codex or Gemini and click **구독 확인 후 켜기** once. The button returns on the Mac and remote web clients after the same account and CLI connection are verified. The microphone stays off and each new conversation starts empty. Dictation remains available while verification is pending or if it fails.
+**AI conversation mode** remembers your choice across restarts. To enable it, open **이 Mac의 설정… → 음성 및 대화 → AI 대화 모드**, select Codex or Gemini and click **구독 확인 후 켜기** once. The button returns on the Mac and remote web clients after the same account and CLI connection are verified. The microphone stays off and each new conversation starts empty. Dictation remains available while verification is pending or if it fails.
 
-**Access in 1.4.11** New sessions, including handoffs, start with per-tool approvals skipped. An agent can edit files and run commands without prompting. To require review, change Access in the composer before sending the first instruction. Existing and imported sessions keep their access settings.
+**Access in 1.4.12** New sessions, including handoffs, start with per-tool approvals skipped. An agent can edit files and run commands without prompting. To require review, change Access in the composer before sending the first instruction. Existing and imported sessions keep their access settings.
 
-In Claude and Codex sessions, the development version uses `#` to reference another conversation and `@` to select a file. Click a conversation name in the draft to open it. The published 1.4.11 build uses `@` for both. The sidebar shows who is waiting and who is working. Registered projects can share runners, and branch changes check for active work across runners.
+In Claude and Codex sessions, use `#` to reference another conversation and `@` to select a file. Click a conversation name in the draft to open it. The sidebar shows who is waiting and who is working. Registered projects can share runners, and branch changes check for active work across runners.
 
-The development version also lets you draft a delegation by voice, see replies and outstanding requests in the current conversation, and prepare a comparison of two conversations. Choose a summary, continuation, code review, independent check, or troubleshooting when handing off to another agent. Review the draft and access settings before sending. These voice commands require an updated Mac host.
+AI conversation mode lets you draft a delegation by voice, see replies and outstanding requests in the current conversation, and prepare a comparison of two conversations. Choose a summary, continuation, code review, independent check, or troubleshooting when handing off to another agent. Review the draft and access settings before sending. These voice commands require an updated Mac host.
 
 
 App, menu and Dock names use **Maricode**. The title bar shows the running version. The update window also shows the installed Mac app version. HAPI corresponding source is provided as a separate release attachment, with licenses and notices retained inside the app.
@@ -32,13 +32,13 @@ App, menu and Dock names use **Maricode**. The title bar shows the running versi
 
 ## Install and use
 
-Maricode 1.4.11 requires an Apple Silicon Mac running macOS 14 or newer. **The app is ad-hoc signed. Neither the app nor the DMG has Apple notarization.** macOS may require approval again after an update. Check the source and file digest before following [Apple’s guidance](https://support.apple.com/102445). Stop if macOS reports malware or damage.
+Maricode 1.4.12 requires an Apple Silicon Mac running macOS 14 or newer. **The app is ad-hoc signed. Neither the app nor the DMG has Apple notarization.** macOS may require approval again after an update. Check the source and file digest before following [Apple’s guidance](https://support.apple.com/102445). Stop if macOS reports malware or damage.
 
-**Upgrading from 1.4.10 or earlier** requires a full app replacement because the subscription checks are part of the Mac app. Choose **Maricode → 업데이트 확인…** or download the DMG above. Save drafts and finish active work. If using the in-app download, choose **앱 종료 후 설치**. Open **처음 실행 안내.html** on the disk image, drag Maricode into Applications and open the installed copy. The Help menu’s **개인정보 보호 및 보안 안내…** explains launch warnings, folder access and voice permissions.
+**Upgrading from 1.4.11 or earlier** requires a full app replacement on the server Mac for the new voice commands. Reopen the remote web app after updating the server. Choose **Maricode → 업데이트 확인…** or download the DMG above. Save drafts and finish active work. If using the in-app download, choose **앱 종료 후 설치**. Open **처음 실행 안내.html** on the disk image, drag Maricode into Applications and open the installed copy. The Help menu’s **개인정보 보호 및 보안 안내…** explains launch warnings, folder access and voice permissions.
 
 **For future compatible updates**, enable **업데이트 확인… → 다음 실행 때 자동 적용** on each Mac. The app checks stable releases at launch and every six hours, verifies the signed workspace and server package, then applies it on the next launch after a clean shutdown. You can also choose **지금 적용** when the workspace is idle. Remote web clients load the updated interface from the server. Native app, runtime and permission changes still require a DMG.
 
-The built-in DMG downloader checks the size and SHA-256 digest supplied by GitHub. The 1.4.11 DMG SHA-256 is `cdc962b0fc9468330b8665fbfa5082160e43c59b8de6769f13bee52c5e6082f3`. For independent verification, the [release](https://github.com/wi202im/MARICODE/releases/tag/v1.4.11) includes an Ed25519 signature for `SHA256SUMS`. See `SOURCE-LINKS.txt` for verification instructions. The SHA-256 fingerprint of the public key file `Maricode-release-public.pem` is `e04714c35cb470268e6bab77e9c2982a5029f1cb3af429962eab5ecd176e614e`.
+The built-in DMG downloader checks the size and SHA-256 digest supplied by GitHub. The 1.4.12 DMG SHA-256 is `fbcf01bb279d11f5c348d25ce8d90ea574b0a50fb440eb871b2b248a5575abaa`. For independent verification, the [release](https://github.com/wi202im/MARICODE/releases/tag/v1.4.12) includes an Ed25519 signature for `SHA256SUMS`. See `SOURCE-LINKS.txt` for verification instructions. The SHA-256 fingerprint of the public key file `Maricode-release-public.pem` is `e04714c35cb470268e6bab77e9c2982a5029f1cb3af429962eab5ecd176e614e`.
 
 The Claude Code, Codex and Antigravity CLIs use their existing official installations and logins. Tailscale is optional for same-LAN access and required for the Tailscale connection path.
 
