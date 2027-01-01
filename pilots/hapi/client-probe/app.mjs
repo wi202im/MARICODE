@@ -593,7 +593,7 @@ $('older').onclick=async()=>{
     if(mine!==epoch||held!==history||cursor!==history.cursor)return;
     if(!history.older(page)){await refresh();notice('이력이 변경돼 최근 내용부터 다시 확인했습니다.',{fade:true});return;}
     const panel=$('conversation-history')??$('messages'),height=panel.scrollHeight,top=panel.scrollTop;
-    messages=history.messages;render();panel.scrollTop=top+(panel.scrollHeight-height);
+    messages=history.messages;render();if(messages.length>200)void loadDelegations();panel.scrollTop=top+(panel.scrollHeight-height);
     notice('이전 이력을 추가로 불러왔습니다.',{fade:true});
   }catch(e){if(mine===epoch)notice(e.message);}finally{if(mine===epoch){loadingHistory=false;render();}}
 };
@@ -1008,7 +1008,7 @@ function peerState(id){
 // Which conversations wait for or work on another one's request. Extra information only: a failed read keeps the last answer.
 async function loadDelegations(){
  if(!workspaceLayout||!token)return;const usedToken=token,id=sessionId;
- try{const r=await api('/api/delegations'+(id?'?session='+encodeURIComponent(id):''));if(usedToken!==token)return;
+ try{const r=await api('/api/delegations'+(id?'?session='+encodeURIComponent(id)+(messages.length>200?'&depth='+messages.length:''):''));if(usedToken!==token)return;
   delegations=r.states??{};const known=JSON.stringify(peerSenders);peerSenders={...peerSenders,...r.senders};
   if(id===sessionId&&session&&JSON.stringify(peerSenders)!==known)render();else renderWorkspace();}catch{}
 }

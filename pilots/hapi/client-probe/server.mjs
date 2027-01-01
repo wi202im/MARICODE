@@ -339,9 +339,9 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
         }
       }
       if(u.pathname==='/api/delegations'){
-        if(req.method!=='GET'||[...u.searchParams.keys()].some(k=>k!=='session')){res.writeHead(405).end();return;}
+        if(req.method!=='GET'||[...u.searchParams.keys()].some(k=>!['session','depth'].includes(k))){res.writeHead(405).end();return;}
         if(!req.headers.authorization?.startsWith('Bearer ')){res.writeHead(401).end();return;}
-        try{const result=await delegations.read(req.headers.authorization,available.filter(s=>!s.hidden).map(s=>s.id),u.searchParams.get('session'));res.setHeader('Content-Type','application/json');res.end(JSON.stringify(result));}
+        try{const result=await delegations.read(req.headers.authorization,available.filter(s=>!s.hidden).map(s=>s.id),u.searchParams.get('session'),Number(u.searchParams.get('depth')));res.setHeader('Content-Type','application/json');res.end(JSON.stringify(result));}
         catch(error){res.writeHead([401,403].includes(error.status)?error.status:503).end();}
         return;
       }

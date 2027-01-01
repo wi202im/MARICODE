@@ -30,7 +30,11 @@ export const fromPeer=localId=>typeof localId==='string'&&localId.startsWith('pi
 const accepted=new RegExp(String.raw`^(?:Accepted for|queued to|steered to|Spawned) (${uuid})(?: \(resumed\))? \((.*?)\)(?: localId=(ping-peer-[\w-]+)| *(?=;|$))`);
 export const resultText=o=>typeof o==='string'?o:Array.isArray(o)?o.map(b=>b?.text??'').join('\n'):o?.content!==undefined?resultText(o.content):'';
 export function peerCall(name,output){
- const text=/(ping|spawn)_peer$/.test(name??'')?resultText(output):'',m=accepted.exec(text);
+ return /(ping|spawn)_peer$/.test(name??'')?peerResult(output):null;
+}
+// When reading older pages, pair this candidate with the actual tool name before using it.
+export function peerResult(output){
+ const text=resultText(output),m=accepted.exec(text);
  return m?{to:m[1],name:m[2],localId:m[3]??null,reply:text.includes('; its reply will be posted here')}:null;
 }
 // Entries for the composer's @ list. Titles have spaces but an @ term cannot, so both are compared without them.

@@ -47,6 +47,41 @@ test('states come from incremental reads of running sessions, only between visib
  // The receiver went idle long ago without an answer: HAPI has stopped forwarding, so stop claiming to wait.
  messages[B].push(ready());sessions=[{id:A,active:true},{id:B,active:true,thinking:false,updatedAt:1000}];time=1000+5*60000;
  assert.deepEqual((await d.read('Bearer ok',[A,B])).states,{[A]:{waiting:[B]}});time=1000+12*60000;assert.deepEqual((await d.read('Bearer ok',[A,B])).states,{});
+ sessions[1].thinking=true;sessions[1].updatedAt=time;
+ assert.deepEqual((await d.read('Bearer ok',[A,B])).states,{},'unrelated work cannot revive an expired wait');
+ sessions[0].active=false;await d.read('Bearer ok',[A,B]);
+ sessions[0].active=true;
+ assert.deepEqual((await d.read('Bearer ok',[A,B])).states,{},'reopening the sender does not revive a wait that expired');
+ messages[A].push(call('next','ping_peer'),result('next',sent(B,'ping-peer-next')));
+ for(const m of messages[A].slice(-2))m.createdAt=time;
+ assert.deepEqual((await d.read('Bearer ok',[A,B])).states[A],{waiting:[B]},'a new request can wait for the same receiver');
  // After a restart the receiver's card still names the sender.
- assert.deepEqual(JSON.parse(await readFile(file,'utf8')),{[key]:{from:A,to:B}});sessions=[{id:A,active:false},{id:B,active:true}];d=make();assert.deepEqual((await d.read('Bearer ok',[A,B],B)).senders,{[key]:A});
+ assert.deepEqual(JSON.parse(await readFile(file,'utf8')),{[key]:{from:A,to:B},'ping-peer-next':{from:A,to:B}});sessions=[{id:A,active:false},{id:B,active:true}];d=make();assert.deepEqual((await d.read('Bearer ok',[A,B],B)).senders,{[key]:A,'ping-peer-next':A});
+});
+
+for(const active of [false,true])test('recover an uncached sender across history pages, sender active='+active,async t=>{
+ const logs={[A]:[call('c','ping_peer'),result('c',sent()),...Array.from({length:199},ready)],[B]:[user('작업 요청',key),ready(),...Array.from({length:active?201:0},ready)],[C]:[]};
+ const reads=[],sessions=[{id:A,active},{id:B,active:false},{id:C,active:false}];
+ const hub=createServer((req,res)=>{
+  const u=new URL(req.url,'http://x');
+  if(u.pathname==='/api/sessions')return res.end(JSON.stringify({sessions}));
+  // HAPI 0.37.2 only accepts epoch on forward reads.
+  if(u.searchParams.has('epoch')&&!u.searchParams.has('afterAt'))return res.writeHead(400).end();
+  const sid=u.pathname.split('/')[3],before=Number(u.searchParams.get('beforeSeq')??Infinity),after=Number(u.searchParams.get('afterSeq')??0);
+  reads.push(sid);
+  const all=logs[sid],rows=all.filter(m=>m.seq<before&&m.seq>after),head=all.at(-1);
+  const messages=rows.slice(-200),first=messages[0];
+  res.end(JSON.stringify({messages,page:{epoch:0,snapshotHeadAt:head?.createdAt,snapshotHeadSeq:head?.seq,
+   nextBeforeAt:first?.createdAt,nextBeforeSeq:first?.seq,nextAfterAt:head?.createdAt,nextAfterSeq:head?.seq,hasMore:rows.length>200}}));
+ });
+ await new Promise(r=>hub.listen(0,'127.0.0.1',r));t.after(()=>{hub.closeAllConnections();hub.close();});
+ const d=createDelegations({hubUrl:'http://127.0.0.1:'+hub.address().port,now:()=>1000});
+ assert.deepEqual((await d.read('Bearer ok',[B],B)).senders,{});
+ assert.ok(!reads.includes(A));
+ const restored=await d.read('Bearer ok',[A,B],B,logs[B].length);
+ assert.deepEqual(restored.senders,{[key]:A});assert.deepEqual(restored.states,{});
+ reads.length=0;
+ assert.deepEqual((await d.read('Bearer ok',[A,B],B)).senders,{[key]:A});
+ assert.ok(reads.filter(x=>x===A).length<=(active?1:0),'do not walk the same history twice');
+ assert.deepEqual((await d.read('Bearer ok',[B],B)).senders,{});
 });
