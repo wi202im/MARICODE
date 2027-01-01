@@ -24,7 +24,7 @@ export function displayPreferences(value={}){
 // Window-memory only; never persist conversation drafts or transfer them to a new session.
 export function createChatDrafts(){
  const drafts=new Map();
- return {save(id,{text='',note=''}={}){if(!id)return;if(text||note)drafts.set(id,{text,note});else drafts.delete(id);},read(id){return {...(drafts.get(id)??{text:'',note:''})};},clear(){drafts.clear();}};
+ return {hasOther(id){return [...drafts.keys()].some(key=>key!==id);},save(id,{text='',note=''}={}){if(!id)return;if(text||note)drafts.set(id,{text,note});else drafts.delete(id);},read(id){return {...(drafts.get(id)??{text:'',note:''})};},clear(){drafts.clear();}};
 }
 
 // Same workspace only; caller supplies the current server's catalog.
@@ -76,4 +76,10 @@ export function agyAccountLabel(state){
   'agy-version':'ACP를 지원하는 agy 1.5 이상으로 업데이트해 주세요.',
   'agy-settings':'agy에서 Google 계정 로그인과 도구 실행 전 확인 설정을 사용해 주세요.'
  })[state]??'agy 모델 목록을 확인하지 못했습니다. Mac 터미널에서 Google 로그인을 확인해 주세요.';
+}
+
+// Inspect names only. Draft bodies and tokens never leave the browser.
+export function updateBlocked({keys,pending,unsaved,draft,attachments,busy,voice,dialog}){
+ return !!(pending||unsaved||draft||attachments||busy||voice||dialog||
+  keys.some(k=>/^(?:hapi-(?:d1|settings|permission)-pending:|hapi-trial-new-task$|maricode-(?:handoff:|desktop-draft$))/.test(k)));
 }

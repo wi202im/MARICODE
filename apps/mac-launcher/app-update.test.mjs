@@ -13,7 +13,20 @@ func parse(_ raw:[String:Any]) -> UpdateRelease? { try? UpdateRelease(data:JSONS
 assert(parse(raw)?.version == AppVersion("1.2.0"))
 raw["prerelease"] = true; assert(parse(raw) == nil); raw["prerelease"] = false
 raw["draft"] = true; assert(parse(raw) == nil); raw["draft"] = false
+assert(parse(raw)?.features == false)
 let good = raw
+let packs = ["json","gz"].map { ext -> [String:Any] in
+ let name="MARICODE-1.2.0-arm64.features."+ext
+ return ["name":name,"size":300,"browser_download_url":"https://github.com/wi202im/MARICODE/releases/download/v1.2.0/"+name]
+}
+let dmg=raw["assets"] as! [[String:Any]]
+raw["assets"]=dmg+packs
+assert(parse(raw)?.features == true)
+raw["assets"]=dmg+packs+packs
+assert(parse(raw)?.features == false)
+raw["assets"]=dmg+[packs[1]]
+assert(parse(raw)?.features == false)
+raw=good
 var assets = raw["assets"] as! [[String:Any]]
 assets[0]["browser_download_url"] = "https://evil.example/update.dmg"; raw["assets"] = assets; assert(parse(raw) == nil)
 raw = good; assets = raw["assets"] as! [[String:Any]]; assets[0]["digest"] = "sha256:bad";raw["assets"] = assets;assert(parse(raw) == nil)

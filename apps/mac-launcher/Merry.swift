@@ -31,7 +31,13 @@ final class MerryDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let machineLabel = NSTextField(labelWithString: "이 Mac")
     let connectionIndicator = NSImageView()
     var connectionTimer: Timer?
-    var productTitle: String { ["Maricode", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ") }
+    private var featureVersion: String?
+    private var featureTimer: Timer?
+    private var applyingFeature: String?
+    private var initialLaunch = true
+    private var recoveringFeature = false
+    private var requestedFeature: String?
+    var productTitle: String { ["Maricode", featureVersion ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ") }
     let pageTitle = NSTextField(labelWithString: "")
     // Window frame (top bar and its bottom line); recoloured by the web view's theme choice.
     let chromeView = NSView(), chromeBaseline = NSView()
@@ -91,6 +97,12 @@ final class MerryDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         connectionIndicator.heightAnchor.constraint(equalToConstant: 7).isActive = true
         let computer = NSStackView(views: [connectionIndicator, machineLabel]); computer.spacing = 6; computer.alignment = .centerY
         updateNotice.isHidden = true; updateNotice.bezelStyle = .recessed; updateNotice.target = self; updateNotice.action = #selector(showAppUpdates)
+        appUpdater.onPrepare = { [weak self] version in
+            guard let self, self.url != nil, !self.stopping, !self.quitting, let input = self.input else { return false }
+            do { try input.fileHandleForWriting.write(contentsOf: Data(("feature-prepare " + version + "\n").utf8)); return true }
+            catch { return false }
+        }
+        appUpdater.onApply = { [weak self] version in self?.applyFeature(version) }
         appUpdater.onInstall = { [weak self] image, release in
             guard let self, !self.quitting, !self.stopping, self.quitReviewNonce == nil, self.pendingConfiguration == nil,
                   self.updateInstall.begin(file: image, size: release.size, sha256: release.sha256) else { return false }
@@ -142,7 +154,12 @@ final class MerryDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         window.center(); window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
         connectionTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.refreshConnectionIndicator() }
         startWeb()
-        if Bundle.main.object(forInfoDictionaryKey: "MARICODERelease") as? Bool == true { appUpdater.checkSilently() }
+        if Bundle.main.object(forInfoDictionaryKey: "MARICODERelease") as? Bool == true {
+            featureTimer = Timer.scheduledTimer(withTimeInterval: 6*60*60, repeats: true) { [weak self] _ in
+                guard let self, self.appUpdater.automaticEnabled, self.url != nil, !self.stopping else { return }
+                self.appUpdater.checkSilently()
+            }
+        }
     }
     func updateLocalLabel() { machineLabel.stringValue = "이 Mac"; machineLabel.toolTip = "현재 컴퓨터 · 이 Mac" }
     func installLocalView() {
@@ -458,6 +475,34 @@ final class MerryDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         panel.beginSheetModal(for: window) { answer in completionHandler(answer == .OK ? panel.urls : nil) }
     }
 
+    // Only the native button can request a restart. Web content can veto it.
+    private func applyFeature(_ version: String) {
+        guard let runtime = process, let input, let view = webView,
+              url != nil, !view.isLoading, !authenticating, !stopping, !quitting,
+              applyingFeature == nil, !updateInstall.pending, pendingConfiguration == nil,
+              quitReviewNonce == nil, pairingRequestID == nil, utilityTrail.current == nil else {
+            appUpdater.holdUpdate("작업 화면으로 돌아가 진행 중인 설정과 연결을 마친 뒤 다시 시도하세요."); return
+        }
+        let address = view.url
+        view.evaluateJavaScript("window.maricodeCanUpdate?.() === true && (document.body.inert = true)") { [weak self] value, error in
+            guard let self else { return }
+            guard error == nil, value as? Bool == true, self.process === runtime, self.input === input,
+                  view.url == address, !view.isLoading, !self.stopping, !self.quitting, !self.authenticating,
+                  self.pendingConfiguration == nil, self.utilityTrail.current == nil else {
+                if value as? Bool == true { view.evaluateJavaScript("document.body.inert = false") }
+                self.appUpdater.holdUpdate("미전송 초안·첨부, 파일 변경, 진행 중인 작업과 확인 대기를 먼저 정리하세요."); return
+            }
+            self.applyingFeature = version; self.stopping = true
+            self.window.ignoresMouseEvents = true
+            do { try input.fileHandleForWriting.write(contentsOf: Data(("feature-apply " + version + "\n").utf8)) }
+            catch { self.holdFeature("종료 요청을 확인하지 못했습니다. 다시 보내지 않았습니다.") }
+        }
+    }
+    private func holdFeature(_ message: String) {
+        applyingFeature = nil; stopping = false; window.ignoresMouseEvents = false
+        webView.evaluateJavaScript("document.body.inert = false")
+        appUpdater.holdUpdate(message)
+    }
     @objc func showAppUpdates() { appUpdater.showFromMenu() }
     @objc func openUserGuide() {
         guard let url = Bundle.main.resourceURL?.appendingPathComponent("USER-GUIDE.txt"),
@@ -723,7 +768,7 @@ final class MerryDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             status.stringValue = "연결 링크를 복사했습니다. 코드가 들어 있으니 신뢰하는 기기에만 보내세요."
         }
     }
-    func applicationWillTerminate(_ notification: Notification) { voiceInput.cancel(); connectionTimer?.invalidate() }
+    func applicationWillTerminate(_ notification: Notification) { voiceInput.cancel(); connectionTimer?.invalidate(); featureTimer?.invalidate() }
     func applicationDidResignActive(_ notification: Notification) { voiceInput.cancelIfRecording() }
     @objc func startRemote() {
         guard process != nil, !stopping, let info = try? RemoteConnection.read(directory: dataDirectory()) else {
@@ -753,7 +798,15 @@ final class MerryDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard directory.hasPrefix("/") else { status.stringValue = "실행 자료 폴더는 절대 경로여야 합니다."; return }
         let p = Process(); let stdin = Pipe(); let stdout = Pipe()
         p.executableURL = resources.appendingPathComponent("node")
-        p.arguments = [resources.appendingPathComponent("source/apps/mac-launcher/runtime.mjs").path, directory, "61192"]
+        let release = Bundle.main.object(forInfoDictionaryKey: "MARICODERelease") as? Bool == true
+        let entry = release ? "feature-entry.mjs" : "runtime.mjs"
+        p.arguments = [resources.appendingPathComponent("source/apps/mac-launcher/" + entry).path, directory, "61192"]
+        if release, let version = requestedFeature {
+            p.arguments?.append(contentsOf: ["--feature-apply", version])
+        } else if release && initialLaunch && appUpdater.automaticEnabled {
+            p.arguments?.append("--feature-auto")
+        }
+        requestedFeature = nil; initialLaunch = false
         if Bundle.main.object(forInfoDictionaryKey: "MARICODERelease") as? Bool == true,
            Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == "1.1.0" {
             p.arguments?.append("--clean-start-1.1.0")
@@ -783,11 +836,23 @@ final class MerryDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                     self.setupKey = key
                     if changed, let settings = self.utilityViews["settings"], settings.url?.path == "/setup", let target = desktopLocalURL(path: "/setup", setupKey: key) { settings.load(URLRequest(url: target)) }
                 }
+                if line.hasPrefix("FEATURE_") {
+                    self.appUpdater.receiveFeature(line)
+                    if line.hasPrefix("FEATURE_CURRENT "), let version = AppVersion(String(line.dropFirst(16))) {
+                        self.featureVersion = version.value; self.window.title = self.productTitle
+                        self.renderScreen()
+                    }
+                    if line.hasPrefix("FEATURE_REVERTED") {
+                        self.updateNotice.title = "이전 버전으로 복구됨"; self.updateNotice.isHidden = false
+                    }
+                }
                 if line == "APP_RESET" { self.appResetPending = true }
                 if line == "READY http://127.0.0.1:61192" && !self.stopping {
                     self.url = URL(string: "http://127.0.0.1:61192/setup")
                     self.status.stringValue = "실행 중 · 이 Mac의 127.0.0.1:61192"
                     self.open.isEnabled = true; self.stop.isEnabled = true; self.connect.isEnabled = true; self.remoteStart.isEnabled = true
+                    self.recoveringFeature = false
+                    if release { self.appUpdater.checkSilently() }
                     self.restoreAfterReleaseTransition()
                 }
                 if line == "REMOTE_STARTING" { self.remoteConfirmed = false; self.remoteStart.isEnabled = false; self.remoteStop.isEnabled = false; self.status.stringValue = "저장된 주소의 HTTPS 전달을 복원하고 있습니다… 로컬 작업은 계속할 수 있습니다."; self.pushRemoteState() }
@@ -809,6 +874,10 @@ final class MerryDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 }
                 if line == "CONNECT_FAILED" { self.authenticating = false; self.loadDesktop("/setup"); self.connect.isEnabled = true; self.status.stringValue = "로컬 연결을 준비하지 못했습니다. 이 Mac의 AI 작업 설정을 확인하세요." }
                 if line == "STOP_BLOCKED" {
+                    if self.applyingFeature != nil {
+                        self.holdFeature("작업 또는 원격 연결이 남아 있습니다. 작업을 마치고 원격 창을 닫은 뒤 잠시 후 다시 시도하세요.")
+                        continue
+                    }
                     self.stopping = false; self.pendingConfiguration = nil; self.connect.isEnabled = true
                     self.open.isEnabled = self.url != nil; self.stop.isEnabled = true
                     self.status.stringValue = "종료할 수 없습니다. 작업·승인·미확인 요청과 실행 상태를 웹 화면에서 확인한 뒤 다시 종료하세요."
@@ -834,11 +903,25 @@ final class MerryDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         p.terminationHandler = { [weak self] p in DispatchQueue.main.async {
             guard let self else { return }
             self.output?.fileHandleForReading.readabilityHandler = nil
-            self.runtimeExitIsSafe = p.terminationStatus == 0
+            self.runtimeExitIsSafe = p.terminationReason == .exit && p.terminationStatus == 0
+            let applying = self.applyingFeature
+            self.applyingFeature = nil
+            if release { self.appUpdater.runtimeStopped() }
+            self.window?.ignoresMouseEvents = false
             self.process = nil; self.input = nil; self.output = nil; self.url = nil
             self.remoteConfirmed = false
             if let request = self.pairingRequestID { self.reportPairing(request, ready: false); self.pairingRequestID = nil }
             self.remoteStart.isEnabled = false; self.remoteStop.isEnabled = false; self.open.isEnabled = false; self.stop.isEnabled = false; self.connect.isEnabled = false; self.start.isEnabled = true; self.configure.isEnabled = true; self.addAgent.isEnabled = true; self.changeProject.isEnabled = true; self.remoteSettings.isEnabled = true
+            if !self.quitting && release {
+                let fallback = p.terminationReason == .exit && p.terminationStatus == 29 && !self.recoveringFeature
+                if (applying != nil && self.runtimeExitIsSafe) || fallback {
+                    self.recoveringFeature = fallback; self.requestedFeature = applying
+                    self.stopping = false; self.localPageReady = false
+                    self.status.stringValue = fallback ? "이전 버전으로 복구 중…" : "새 기능으로 다시 시작 중…"
+                    self.startWeb(); return
+                }
+                if applying != nil { self.holdFeature("종료를 확인하지 못해 적용을 중단했습니다.") }
+            }
             switch p.terminationStatus {
             case 0: self.status.stringValue = "작업 서버를 종료했습니다."
             case 21: self.status.stringValue = "기존 실행이나 미확인 작업이 남아 있어 시작을 보류했습니다. 이미 열린 Maricode 창에서 작업·종료 상태를 확인하세요. 안전을 확인한 이전 잠금은 자동 복구하며, 확인할 수 없는 기록은 보존합니다. 잠금을 임의로 지우지 마세요."
@@ -900,7 +983,7 @@ final class MerryDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         return ready
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard quitReviewNonce == nil else { return .terminateCancel }
+        guard quitReviewNonce == nil, applyingFeature == nil else { return .terminateCancel }
         guard process != nil else { return finishUpdateInstallation(normalShutdown: runtimeExitIsSafe) ? .terminateNow : .terminateCancel }
         // terminateLater enters AppKit's termination loop, which can starve the
         // main-queue pipe/process callbacks needed to finish this shutdown.

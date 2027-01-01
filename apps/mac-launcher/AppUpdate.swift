@@ -20,6 +20,7 @@ struct UpdateRelease {
     let sha256: String
     let size: Int64
     let notes: String
+    let features: Bool
     init(data: Data) throws {
         guard let raw = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               raw["draft"] as? Bool == false, raw["prerelease"] as? Bool == false,
@@ -33,6 +34,13 @@ struct UpdateRelease {
               let digest = asset["digest"] as? String, digest.hasPrefix("sha256:"),
               digest.count == 71, digest.dropFirst(7).allSatisfy({ "0123456789abcdef".contains($0) }),
               let size = asset["size"] as? Int64, size > 0, size <= 1_073_741_824 else { throw UpdateError.invalid }
+        features = ["json", "gz"].allSatisfy { ext in
+            let file = "MARICODE-\(version.value)-arm64.features.\(ext)"
+            let found = assets.filter { $0["name"] as? String == file }
+            guard found.count == 1, let entry = found.first, let bytes = entry["size"] as? Int64,
+                  bytes > 0, bytes <= (ext == "json" ? 4096 : 8*1024*1024) else { return false }
+            return entry["browser_download_url"] as? String == "https://github.com/wi202im/MARICODE/releases/download/\(tag)/\(file)"
+        }
         self.version = version; download = URL(string: expected)!; self.size = size
         page = URL(string: "https://github.com/wi202im/MARICODE/releases/tag/\(tag)")!
         sha256 = String(digest.dropFirst(7)); notes = String((raw["body"] as? String ?? "변경 내용은 공개 릴리스에서 확인할 수 있습니다.").prefix(20000))
@@ -72,7 +80,93 @@ final class AppUpdateController: NSObject, URLSessionDownloadDelegate {
     var onAvailable: ((String?) -> Void)?
     var onInstall: ((URL, UpdateRelease) -> Bool)?
     private var installing = false
-    private let current: AppVersion
+    private var current: AppVersion
+    private let installed: String
+    private let automatic = NSButton(checkboxWithTitle: "다음 실행 때 자동 적용", target: nil, action: nil)
+    private let feature = NSButton(title: "기능 업데이트 받기", target: nil, action: nil)
+    private let featureState = NSTextField(wrappingLabelWithString: "서명된 화면과 작업 서버를 함께 업데이트합니다.")
+    private var prepared: String?
+    private var preparing: String?
+    private var hostRequired: String?
+    private var featureAvailable = false
+    private var applying = false
+    private var automaticKey: String { "MaricodeAutomaticFeatures" }
+    var automaticEnabled: Bool { UserDefaults.standard.bool(forKey: automaticKey) }
+    var onPrepare: ((String) -> Bool)?
+    var onApply: ((String) -> Void)?
+    private func updateButtons() {
+        let offered = release.map { $0.features && $0.version > current && $0.version.value != hostRequired } == true
+        let busy = installing || applying || preparing != nil || task != nil
+        feature.isHidden = !featureAvailable || (!offered && prepared == nil)
+        feature.title = prepared == nil ? "기능 업데이트 받기" : "지금 적용"
+        feature.isEnabled = !busy
+        automatic.isEnabled = !installing && !applying && featureAvailable
+        download.isEnabled = !busy
+        check.isEnabled = !busy
+    }
+    @objc private func changeAutomatic() {
+        UserDefaults.standard.set(automatic.state == .on, forKey: automaticKey)
+        if let v = prepared { showReady(v) }
+        else if automaticEnabled { prepareIfAvailable() }
+    }
+    @objc private func featureAction() {
+        guard feature.isEnabled, !feature.isHidden else { return }
+        if let v = prepared, let apply = onApply {
+            applying = true; featureState.stringValue = "작업과 미전송 입력을 확인하고 있습니다…"
+            updateButtons(); apply(v)
+        } else { prepareIfAvailable() }
+    }
+    private func prepareIfAvailable() {
+        guard featureAvailable, !applying, !installing, task == nil, preparing == nil,
+              let r = release, r.features, r.version > current, r.version.value != hostRequired,
+              prepared.flatMap(AppVersion.init).map({ r.version > $0 }) ?? true else { return }
+        if onPrepare?(r.version.value) == true {
+            preparing = r.version.value
+            featureState.stringValue = "기능 \(r.version.value) 다운로드 및 서명 검증 중…"
+        } else { featureState.stringValue = "작업 서버가 준비된 뒤 다시 확인하세요." }
+        updateButtons()
+    }
+    private func showReady(_ version: String) {
+        featureState.stringValue = "기능 \(version) 검증 완료 · " + (automaticEnabled ? "정상 종료 후 다음 실행 때 적용됩니다." : "지금 적용하면 작업 서버가 다시 시작됩니다.")
+    }
+    func holdUpdate(_ reason: String) {
+        applying = false; featureState.stringValue = reason; updateButtons()
+    }
+    func runtimeStopped() {
+        preparing = nil; featureAvailable = false; applying = false; prepared = nil; updateButtons()
+    }
+    func receiveFeature(_ line: String) {
+        let parts = line.split(separator: " ")
+        guard let event = parts.first else { return }
+        switch event {
+        case "FEATURE_CURRENT":
+            guard parts.count == 2, let v = AppVersion(String(parts[1])) else { return }
+            let changed = current != v
+            current = v; featureAvailable = true; preparing = nil; prepared = nil; applying = false
+            if changed {
+                featureState.stringValue = "기능 \(v.value) 적용 완료"
+                release = nil; image = nil; download.isHidden = true; changes.isHidden = true; onAvailable?(nil)
+            }
+            versions.stringValue = "실행 중 \(v.value)   ·   Mac 본체 \(installed)"
+        case "FEATURE_READY":
+            guard parts.count == 2, let v = AppVersion(String(parts[1])), v > current else { return }
+            prepared = v.value; preparing = nil; showReady(v.value); onAvailable?(v.value)
+        case "FEATURE_HOST":
+            hostRequired = preparing; preparing = nil
+            featureState.stringValue = "새 Mac 본체가 필요합니다. 아래에서 전체 DMG를 받으세요."
+        case "FEATURE_FAILED":
+            preparing = nil
+            featureState.stringValue = "기능을 준비하지 못했습니다. 네트워크·서명·버전을 확인하세요. 현재 버전은 유지됩니다."
+        case "FEATURE_UNAVAILABLE":
+            featureAvailable = false; prepared = nil; preparing = nil
+            featureState.stringValue = "기능 업데이트 저장소를 확인하지 못해 본체를 사용합니다."
+        case "FEATURE_REVERTED":
+            if parts.count == 2 { hostRequired = String(parts[1]) }
+            featureState.stringValue = "새 기능 시작 또는 검증에 실패해 이전 버전으로 돌아왔습니다."
+        default: return
+        }
+        updateButtons()
+    }
     private var panel: NSWindow?
     private let state = NSTextField(wrappingLabelWithString: "공개된 새 버전을 확인하세요.")
     private let versions = NSTextField(labelWithString: "")
@@ -85,35 +179,39 @@ final class AppUpdateController: NSObject, URLSessionDownloadDelegate {
     private var task: URLSessionTask?
     private var image: URL?
     private var session: URLSession?
-    init(version: String) { current = AppVersion(version) ?? AppVersion("0.0.0")!; super.init(); download.isHidden = true; changes.isHidden = true }
+    init(version: String) { installed = version; current = AppVersion(version) ?? AppVersion("0.0.0")!; super.init(); download.isHidden = true; changes.isHidden = true; updateButtons() }
     func show() {
         if panel == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 440), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 590, height: 480), styleMask: [.titled, .closable], backing: .buffered, defer: false)
             w.title = "Maricode 업데이트"; w.appearance = NSAppearance(named: .darkAqua); w.isReleasedWhenClosed = false
             let heading = NSTextField(labelWithString: "앱 업데이트"); heading.font = .systemFont(ofSize: 21, weight: .semibold)
             let scope = NSTextField(wrappingLabelWithString: "지금 사용하는 Mac 앱 · 원격 서버는 변경하지 않습니다."); scope.textColor = .secondaryLabelColor
             versions.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium); if versions.stringValue.isEmpty { versions.stringValue = "현재 버전  \(current.value)" }
             state.font = .systemFont(ofSize: 15, weight: .medium); detail.textColor = .secondaryLabelColor
-            detail.stringValue = "다운로드 후 ‘앱 종료 후 설치’를 누르면 정상 종료를 확인하고 설치 디스크를 엽니다. 그 안에서 앱을 Applications로 옮겨 교체하세요. 계정·설정·대화는 유지됩니다. 미전송 초안은 먼저 보관하세요."
+            detail.stringValue = "자동 적용을 켜면 호환되는 기능만 백그라운드에서 준비합니다. 본체를 교체할 때는 초안을 보관하고 전체 DMG 다운로드 → 앱 종료 후 설치를 선택한 뒤 응용 프로그램 폴더로 옮기세요."
             for (button, action) in [(check, #selector(checkNow)), (download, #selector(downloadOrOpen)), (changes, #selector(openChanges))] {
                 button.target = self; button.action = action; button.bezelStyle = .rounded
             }
+            automatic.target = self; automatic.action = #selector(changeAutomatic)
+            automatic.state = automaticEnabled ? .on : .off
+            feature.bezelStyle = .rounded; feature.target = self; feature.action = #selector(featureAction)
+            let featureActions = NSStackView(views: [automatic, feature]); featureActions.spacing = 16
             let actions = NSStackView(views: [changes, check, download]); actions.spacing = 8
             progress.isIndeterminate = false; progress.minValue = 0; progress.maxValue = 100; progress.isHidden = true
             let security = NSButton(title: "실행 차단·보안 설정 안내", target: self, action: #selector(openSecurity)); security.bezelStyle = .recessed
-            let stack = NSStackView(views: [heading, scope, versions, state, progress, actions, detail, security])
-            stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 18; stack.translatesAutoresizingMaskIntoConstraints = false
+            let stack = NSStackView(views: [heading, scope, versions, featureActions, featureState, state, progress, actions, detail, security])
+            stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 14; stack.translatesAutoresizingMaskIntoConstraints = false
             w.contentView!.addSubview(stack)
-            NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: w.contentView!.leadingAnchor, constant: 28), stack.trailingAnchor.constraint(equalTo: w.contentView!.trailingAnchor, constant: -28), stack.topAnchor.constraint(equalTo: w.contentView!.topAnchor, constant: 26), progress.widthAnchor.constraint(equalTo: stack.widthAnchor)])
+            NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: w.contentView!.leadingAnchor, constant: 28), stack.trailingAnchor.constraint(equalTo: w.contentView!.trailingAnchor, constant: -28), stack.topAnchor.constraint(equalTo: w.contentView!.topAnchor, constant: 26), progress.widthAnchor.constraint(equalTo: stack.widthAnchor), detail.widthAnchor.constraint(equalTo: stack.widthAnchor), featureState.widthAnchor.constraint(equalTo: stack.widthAnchor)])
             panel = w; w.center()
         }
         panel?.makeKeyAndOrderFront(nil)
     }
     func showFromMenu() { show(); if image == nil { checkNow() } }
     @objc func checkNow() { checkForUpdates(showWindow: true) }
-    func checkSilently() { checkForUpdates(showWindow: false) }
+    func checkSilently() { if image == nil { checkForUpdates(showWindow: false) } }
     private func checkForUpdates(showWindow: Bool) {
-        guard task == nil, !installing else { return }
+        guard task == nil, !installing, !applying, preparing == nil else { return }
         if showWindow { show() }; release = nil; image = nil; download.isHidden = true; changes.isHidden = true; check.isEnabled = false
         state.stringValue = "새 버전 확인 중…"; progress.isHidden = true
         let config = URLSessionConfiguration.ephemeral; config.timeoutIntervalForRequest = 20; config.timeoutIntervalForResource = 900
@@ -124,35 +222,37 @@ final class AppUpdateController: NSObject, URLSessionDownloadDelegate {
         let request = session.dataTask(with: req) { [weak self] data, response, _ in
             let result: UpdateRelease? = (response as? HTTPURLResponse)?.statusCode == 200 ? data.flatMap { try? UpdateRelease(data: $0) } : nil
             DispatchQueue.main.async {
-                guard let self else { return }; self.task = nil; self.check.isEnabled = true
+                guard let self else { return }; self.task = nil; self.check.isEnabled = true; defer { self.updateButtons() }
                 guard let result else { self.state.stringValue = "확인하지 못했습니다. 네트워크를 확인한 뒤 다시 시도하세요."; return }
-                self.release = result; self.onAvailable?(result.version > self.current ? result.version.value : nil); self.versions.stringValue = "현재 \(self.current.value)   ·   공개 최신 \(result.version.value)"
+                self.release = result; self.onAvailable?(result.version > self.current ? result.version.value : nil); self.versions.stringValue = "실행 중 \(self.current.value)   ·   Mac 본체 \(self.installed)   ·   최신 \(result.version.value)"
                 self.changes.isHidden = false
-                if result.version > self.current { self.state.stringValue = "새 버전을 사용할 수 있습니다."; self.download.title = "다운로드"; self.download.isHidden = false }
+                if result.version > self.current { self.state.stringValue = "새 버전을 사용할 수 있습니다."; self.download.title = "전체 DMG 다운로드"; self.download.isHidden = false
+                    if self.automaticEnabled { self.prepareIfAvailable() }
+                }
                 else { self.state.stringValue = result.version == self.current ? "최신 버전을 사용하고 있습니다." : "공개 릴리스보다 새로운 개발 버전입니다." }
             }
         }
-        task = request; request.resume()
+        task = request; updateButtons(); request.resume()
     }
     @objc private func openChanges() { if let release { NSWorkspace.shared.open(release.page) } }
     @objc private func openSecurity() {
         let alert = NSAlert(); alert.messageText = "설치·업데이트 후 실행이 차단됐나요?"
-        alert.informativeText = "다운로드한 DMG의 ‘처음 실행 안내.html’에서 해당 버전의 설치 절차를 확인하세요. 공증본은 일반적인 다운로드 앱 확인창이 나올 수 있습니다. 공증 없는 이전 버전은 개인정보 보호 및 보안의 ‘그래도 열기’가 필요할 수 있습니다. ‘손상된 앱’이나 악성 코드 경고가 나오면 실행을 중단하고 공식 배포 파일을 확인하세요. 앱이 대신 승인하거나 전체 보안 설정을 해제하지 않습니다."
+        alert.informativeText = "다운로드한 DMG의 ‘처음 실행 안내.html’에서 해당 버전의 설치 절차를 확인하세요. 공증본은 일반적인 다운로드 앱 확인창이 나올 수 있습니다. 공증 없는 버전은 개인정보 보호 및 보안의 ‘그래도 열기’가 필요할 수 있습니다. ‘손상된 앱’이나 악성 코드 경고가 나오면 실행을 중단하고 공식 배포 파일을 확인하세요. 앱이 대신 승인하거나 전체 보안 설정을 해제하지 않습니다."
         alert.addButton(withTitle: "보안 설정 열기"); alert.addButton(withTitle: "닫기")
         if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension")!) }
     }
     @objc private func downloadOrOpen() {
-        guard task == nil, !installing, let release else { return }
+        guard task == nil, !installing, !applying, preparing == nil, let release else { return }
         if let image {
             guard onInstall?(image, release) == true else {
                 state.stringValue = "설치를 시작하지 않았습니다. 진행 중인 종료·설정 작업과 다운로드 파일을 확인하세요."; return
             }
-            installing = true; download.isEnabled = false; check.isEnabled = false
+            installing = true; updateButtons(); download.isEnabled = false; check.isEnabled = false
             state.stringValue = "앱 종료 확인 중… 작업 화면에서 실행 종료가 필요한지 확인해 주세요."
             panel?.orderOut(nil); return
         }
         download.isEnabled = false; check.isEnabled = false; progress.doubleValue = 0; progress.isHidden = false; state.stringValue = "다운로드 중…"
-        let t = session!.downloadTask(with: release.download); task = t; t.resume()
+        let t = session!.downloadTask(with: release.download); task = t; updateButtons(); t.resume()
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         let host = request.url?.host
@@ -176,7 +276,7 @@ final class AppUpdateController: NSObject, URLSessionDownloadDelegate {
             let tagged = quarantine.withCString { setxattr(destination.path, "com.apple.quarantine", $0, quarantine.utf8.count, 0, 0) }
             guard tagged == 0 else { try? FileManager.default.removeItem(at: destination); throw UpdateError.invalid }
             DispatchQueue.main.async {
-                self.image = destination; self.task = nil; self.download.isEnabled = true; self.check.isEnabled = true
+                self.image = destination; self.task = nil; self.updateButtons(); self.download.isEnabled = true; self.check.isEnabled = true
                 self.state.stringValue = "다운로드 완료 · SHA-256 확인됨"; self.download.title = "앱 종료 후 설치"; self.progress.isHidden = true
             }
         } catch { DispatchQueue.main.async { self.failedDownload() } }
@@ -185,11 +285,11 @@ final class AppUpdateController: NSObject, URLSessionDownloadDelegate {
         if task is URLSessionDownloadTask, error != nil { DispatchQueue.main.async { self.failedDownload() } }
     }
     func installationCancelled(_ message: String) {
-        installing = false; download.isEnabled = true; check.isEnabled = true
+        installing = false; updateButtons(); download.isEnabled = true; check.isEnabled = true
         state.stringValue = message
     }
     private func failedDownload() {
-        task = nil; image = nil; download.isEnabled = true; check.isEnabled = true; progress.isHidden = true
+        task = nil; image = nil; updateButtons(); download.isEnabled = true; check.isEnabled = true; progress.isHidden = true
         state.stringValue = "다운로드 또는 파일 검증에 실패했습니다. 설치하지 않았습니다."
     }
 }

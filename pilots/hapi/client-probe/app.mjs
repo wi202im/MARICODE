@@ -5,6 +5,7 @@ import {cliProfileControls} from './cli-profile-ui.mjs';
 import {supportedChatCommands,chatCommandName,chatCommandSupported} from './command-support.mjs';
 import {bindComposerEnter} from './composer-input.mjs';
 import {createClaudeImportPanel,createImportedHistory} from './claude-import-ui.mjs';
+import {updateBlocked} from './workspace-entry.mjs';
 import {createQuitFlow} from './quit-flow.mjs';
 import {requestQuestions,questionDecision,replayedQuestionIds} from './questions.mjs';
 import {questionForm} from './question-form.mjs';
@@ -40,6 +41,8 @@ const deviceStorage=(()=>{try{return window.localStorage;}catch{return null;}})(
 const $=id=>document.getElementById(id);
 const navigationBranch=()=>icon('git-branch');
 const navigationIcon=name=>icon({plus:'add',folder:'folder',workspace:'git-branch',down:'chevron-down',right:'chevron-right',more:'ellipsis'}[name]);
+const pageVersion=document.querySelector('meta[name="maricode-version"]')?.content;
+const versionHeaders=/^\d+\.\d+\.\d+$/.test(pageVersion)?{'X-Maricode-Version':pageVersion}:{};
 const workspaceLayout=document.body.dataset.layout==='workspace';
 const chatDrafts=createChatDrafts(),questionDrafts=new Map();let permissionRenderKey='';
 function rememberChat(){chatDrafts.save(sessionId,{text:$('prompt').value,note:$('handoff-note').textContent});}
@@ -86,7 +89,7 @@ const slowRequest=/^\/api\/(tasks|claude-import|codex-import|account-profiles|br
 const requestTimeout=(path,method)=>path.endsWith('/upload')?65000:path.includes('/command-cards')||path.startsWith('/api/branch-remote')?120000:method==='POST'&&slowRequest.test(path)?140000:15000;
 async function api(path,{method='GET',body,signal,keepalive=false}={}){
   const usedToken=token;
-  let r;try{r=await fetch(path,{method,keepalive,headers:{'X-Merry-Protocol':'1',...(token?{Authorization:`Bearer ${token}`} : {}),...(deviceServerId?{'X-Merry-Server-Id':deviceServerId}:{}),...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,signal:signal??AbortSignal.timeout(requestTimeout(path,method))});}
+  let r;try{r=await fetch(path,{method,keepalive,headers:{...versionHeaders,'X-Merry-Protocol':'1',...(token?{Authorization:`Bearer ${token}`} : {}),...(deviceServerId?{'X-Merry-Server-Id':deviceServerId}:{}),...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,signal:signal??AbortSignal.timeout(requestTimeout(path,method))});}
   // No status: connection recovery still treats it as unavailable, and it is never marked as rejected.
   catch(error){throw Error(error?.name==='TimeoutError'?'서버 응답이 늦어 결과를 확인하지 못했습니다.':'서버에 연결하지 못했습니다. 네트워크와 서버 상태를 확인해 주세요.',{cause:error});}
   if(r.status===426)throw Object.assign(Error('서버와 화면 버전이 맞지 않습니다. 입력 내용을 보관한 뒤 새로고침해 주세요. 이 요청은 실행되지 않았습니다.'),{status:426,rejected:true});
@@ -468,7 +471,7 @@ async function stream(authEpoch){
     const touch=()=>{clearTimeout(watchdog);watchdog=setTimeout(()=>controller.abort(),60000);};
     touch();
     try{
-      const r=await fetch('/api/events?sessionId='+encodeURIComponent(sessionId),{headers:{'X-Merry-Protocol':'1',Authorization:`Bearer ${token}`,...(deviceServerId?{'X-Merry-Server-Id':deviceServerId}:{})},signal:controller.signal});
+      const r=await fetch('/api/events?sessionId='+encodeURIComponent(sessionId),{headers:{...versionHeaders,'X-Merry-Protocol':'1',Authorization:`Bearer ${token}`,...(deviceServerId?{'X-Merry-Server-Id':deviceServerId}:{})},signal:controller.signal});
       if(r.status===401&&authEpoch===epoch){clearLogin('로그인이 만료됐습니다. 다시 연결해 주세요.','expired');return;}
       if(!r.ok||!r.body)throw Object.assign(Error('실시간 연결 실패'),{status:r.status});
       if(authEpoch!==epoch)return;
@@ -583,7 +586,7 @@ function clearLogin(message,state='login-needed'){
   $('workspace').hidden=true;$('login').hidden=false;fileTabs?.clear();$('messages').replaceChildren();$('file-content').textContent='';$('prompt').value='';$('handoff-note').textContent='';attachmentComposer?.clear();showConnection(state);render();notice(message);
 }
 // Logging out also ends this device's registration at the server (best effort: unused ones expire in 30 days).
-$('logout').onclick=()=>{const saved=readDeviceLogin(deviceStorage);if(saved?.refresh)fetch('/api/device-refresh',{method:'POST',credentials:'omit',headers:{'X-Merry-Protocol':'1','Content-Type':'application/json'},body:JSON.stringify({...saved.refresh,action:'forget'})}).catch(()=>{});clearLogin('로그아웃했습니다. 보관한 인증 토큰을 삭제했습니다. 불확실한 전송의 식별자는 재로그인 후 확인합니다.');};
+$('logout').onclick=()=>{const saved=readDeviceLogin(deviceStorage);if(saved?.refresh)fetch('/api/device-refresh',{method:'POST',credentials:'omit',headers:{...versionHeaders,'X-Merry-Protocol':'1','Content-Type':'application/json'},body:JSON.stringify({...saved.refresh,action:'forget'})}).catch(()=>{});clearLogin('로그아웃했습니다. 보관한 인증 토큰을 삭제했습니다. 불확실한 전송의 식별자는 재로그인 후 확인합니다.');};
 $('older').onclick=async()=>{
   if($('older').disabled)return;
   const mine=epoch,held=history,cursor=history.cursor;loadingHistory=true;render();
@@ -1740,3 +1743,41 @@ if($('jump-latest')){const s=$('conversation-history');s.addEventListener('scrol
 
 // Unsaved file edits: the browser asks before the page goes away (closing, reloading).
 addEventListener('beforeunload',e=>{if(fileTabs?.unsaved){e.preventDefault();e.returnValue='';}});
+
+
+// Called by the native updater and by the remote page after a server switch.
+// It only reports readiness. An HTTP request cannot initiate installation.
+function canChangeVersion(){
+ try{
+  return workspaceLayout&&!updateBlocked({
+   keys:Object.keys(sessionStorage),pending:actions?.pending||permissionActions?.pending||claudeImportPanel?.pending||
+    session?.resumeUnconfirmed||Object.keys(session?.agentState?.requests??{}).length,
+   unsaved:fileTabs?.unsaved,draft:$('prompt').value||$('handoff-note').textContent||chatDrafts.hasOther(sessionId)||
+    (!$('new-task-panel').hidden&&$('task-worktree-name').value),
+   attachments:attachmentComposer?.hasDrafts,busy:busy||taskCreating||terminalBusy||navigationPending||session?.thinking,
+   voice:voiceInput?.active,dialog:document.querySelector('dialog[open]')
+  });
+ }catch{return false;}
+}
+window.maricodeCanUpdate=canChangeVersion;
+if(workspaceLayout&&versionHeaders['X-Maricode-Version']&&!window.webkit?.messageHandlers?.maricode){
+ let checkingVersion=false,waitingForRefresh=false;
+ const refreshVersion=async()=>{
+  if(document.hidden||checkingVersion||!token)return;
+  checkingVersion=true;
+  try{
+   const r=await fetch('/manifest.webmanifest',{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});
+   const next=r.headers.get('X-Maricode-Version');
+   if(!r.ok||!/^\d+\.\d+\.\d+$/.test(next)||next===pageVersion)return;
+   if(canChangeVersion()){
+    // Never refresh a document loaded by POST or re-send a command.
+    location.replace('/workspace');return;
+   }
+   if(!waitingForRefresh){waitingForRefresh=true;notice('서버가 업데이트됐습니다. 초안과 첨부를 보관하고 새로고침하세요.');}
+  }catch{/* Offline. Existing read recovery owns reconnects. */}
+  finally{checkingVersion=false;}
+ };
+ document.addEventListener('visibilitychange',refreshVersion);
+ window.addEventListener('online',refreshVersion);
+ setInterval(refreshVersion,30000);
+}

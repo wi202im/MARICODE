@@ -1,5 +1,5 @@
 import {engines} from './engines.mjs';
-import {PRODUCT_VERSION} from '../../../apps/mac-launcher/version.mjs';
+import {featureAsset,runningVersion as PRODUCT_VERSION} from '../../../apps/mac-launcher/feature-loader.mjs';
 import {questionDecision,requestQuestions} from './questions.mjs';
 import {uploadPayload} from './attachments.mjs';
 import {workspaceRequest} from './workspace-plans.mjs';
@@ -33,7 +33,7 @@ import {createEnvironment,canUseMachine} from './environment.mjs';
 import {randomBytes,createHash} from 'node:crypto';
 
 async function readPresentationAsset(name) {
-  const asset=await readFile(new URL(name,import.meta.url));
+  const asset=await featureAsset(new URL(name,import.meta.url));
   return name.endsWith('.html')?asset.toString('utf8').replaceAll('{{PRODUCT_VERSION}}',PRODUCT_VERSION):asset;
 }
 
@@ -86,6 +86,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
   const tasks=taskTarget?createTasks(taskTarget):trialTasks;
   const projectHandoffs=taskTarget?createHandoffs({...taskTarget,directory:taskTarget.directory+'/handoffs'}):null;
   const assets=new Map([['/manifest.webmanifest','manifest.webmanifest'],['/icon-192.png','icon-192.png'],['/icon-512.png','icon-512.png'],['/install','install.html'],['/install.mjs','install.mjs'],['/','index.html'],['/workspace','workspace/index.html'],['/workspace/','workspace/index.html'],['/workspace/style.css','workspace/style.css'],['/workspace/chat.css','workspace/chat.css'],['/workspace/vscode.css','workspace/vscode.css'],['/workspace.mjs','workspace.mjs'],['/engines.mjs','engines.mjs'],['/git-status.mjs','git-status.mjs'],['/workspace-entry.mjs','workspace-entry.mjs'],['/panel-layout.mjs','panel-layout.mjs'],['/questions.mjs','questions.mjs'],['/question-form.mjs','question-form.mjs'],['/chat-render.mjs','chat-render.mjs'],['/session-links.mjs','session-links.mjs'],['/chat-presentation.mjs','chat-presentation.mjs'],['/settings.mjs','settings.mjs'],['/git-review.mjs','git-review.mjs'],['/composer-commands.mjs','composer-commands.mjs'],['/cli-profile-ui.mjs','cli-profile-ui.mjs'],['/command-support.mjs','command-support.mjs'],['/turn-alerts.mjs','turn-alerts.mjs'],['/branch-pin-ui.mjs','branch-pin-ui.mjs'],['/branch-rules.mjs','branch-rules.mjs'],['/file-kinds.mjs','file-kinds.mjs'],['/file-viewer.mjs','file-viewer.mjs'],['/file-tree.mjs','file-tree.mjs'],['/file-mentions.mjs','file-mentions.mjs'],['/vendor/markdown-it.mjs','vendor/markdown-it.mjs'],['/vendor/highlight.mjs','vendor/highlight.mjs'],['/vendor/hljs-github-dark.css','vendor/hljs-github-dark.css'],['/icons.mjs','icons.mjs'],['/vendor/codicons/codicon.css','vendor/codicons/codicon.css'],['/vendor/vscode-elements/bundled.js','vendor/vscode-elements/bundled.js'],['/palette.mjs','palette.mjs'],['/attachments.mjs','attachments.mjs'],['/usage-limits.mjs','usage-limits.mjs'],['/theme.mjs','theme.mjs'],['/notice.mjs','notice.mjs'],['/usage-panel.mjs','usage-panel.mjs'],['/code-editor.mjs','code-editor.mjs'],['/editor-languages.mjs','editor-languages.mjs'],['/attachment-composer.mjs','attachment-composer.mjs'],['/app.mjs','app.mjs'],['/composer-input.mjs','composer-input.mjs'],['/voice-input.mjs','voice-input.mjs'],['/claude-import-ui.mjs','claude-import-ui.mjs'],['/markdown.mjs','markdown.mjs'],['/device-login.mjs','device-login.mjs'],['/core.mjs','core.mjs'],['/quit-flow.mjs','quit-flow.mjs'],['/reconnect.mjs','reconnect.mjs'],['/workflow.mjs','workflow.mjs'],['/history.mjs','history.mjs'],['/style.css','style.css']]);
+  let switching=false,writes=0,remoteUse=0;
   const server=http.createServer(async(req,res)=>{
     const host=req.headers.host;
     const allowedOrigins=new Set(origins);
@@ -95,8 +96,15 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
     res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob: data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+    res.setHeader('X-Maricode-Version',PRODUCT_VERSION);
+    if(switching){res.writeHead(503).end();return;}
+    if(req.headers['x-maricode-version']&&req.headers['x-maricode-version']!==PRODUCT_VERSION){
+      res.writeHead(426,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:true,error:'workspace-update-required'}));return;
+    }
     let u,mutationId;
     try{u=new URL(req.url,'http://local');}catch{res.writeHead(400).end();return;}
+    const writing=!['GET','HEAD','OPTIONS'].includes(req.method);
+    if(writing)writes++;
     try {
     // Workspace protocol is opt-in for existing unversioned clients. Reject before any side effect.
     if(req.headers['x-merry-protocol']!==undefined&&req.headers['x-merry-protocol']!=='1'){res.writeHead(426,{'Content-Type':'application/json'}).end(JSON.stringify({rejected:true,error:'workspace-update-required'}));return;}
@@ -139,7 +147,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
       if(sharedStyles.has(u.pathname)){
         if(req.method!=='GET'||u.search){res.writeHead(405).end();return;}
         res.setHeader('Content-Type',u.pathname.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8');
-        res.end(await readFile(new URL(sharedStyles.get(u.pathname),import.meta.url)));return;
+        res.end(await featureAsset(new URL(sharedStyles.get(u.pathname),import.meta.url)));return;
       }
       if(environment){
         // Setup belongs to the execution machine, never to a remote browser claiming it.
@@ -232,6 +240,7 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
           res.setHeader('Content-Type','application/json');res.end(JSON.stringify({serverId:await serverIdentity(environmentPath+'.identity.json')}));return;
         }
         if(req.headers['x-merry-server-id']&&req.headers['x-merry-server-id']!==await serverIdentity(environmentPath+'.identity.json')){res.writeHead(403).end();return;}
+        if(!local)remoteUse=Date.now();
         if(!local&&u.pathname==='/api/events'){remoteStreams.add(res);res.on('close',()=>remoteStreams.delete(res));}
       }
       // A device revoked at this server loses its current token here too, before HAPI's own 4-hour expiry.
@@ -753,8 +762,15 @@ export function createServer({cleanStart=false,appReset=null,pairing,deviceLogin
       if(req.method==='POST'){res.end(Buffer.from(await r.arrayBuffer()));return;}
       if(r.body)Readable.fromWeb(r.body).on('error',()=>res.destroy()).pipe(res);else res.end();
     }catch {if(!res.headersSent)res.writeHead(502,{'Content-Type':'application/json'}).end('{"error":"연결 요청을 완료하지 못했습니다."}');else res.destroy();}
-    finally{if(mutationId)sessionMutations.delete(mutationId);}
+    finally{if(writing)writes--;if(mutationId)sessionMutations.delete(mutationId);}
   });
+  // The desktop runtime alone can pause service for a version switch.
+  server.beginUpdate=()=>{
+    if(switching||writes||remoteStreams.size||Date.now()-remoteUse<60000||sessionMutations.size||settingLocks.size)
+      throw Error('Workspace in use');
+    switching=true;
+  };
+  server.cancelUpdate=()=>{switching=false;};
   server.once('close',voice.disable);
   // In-process only (launcher stdout, tests); never part of an HTTP response.
   Object.defineProperty(server,'setupKey',{value:setupKey,enumerable:false});

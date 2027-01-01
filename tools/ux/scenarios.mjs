@@ -7,6 +7,28 @@ async function expectPinnedPrompt(ui){
  if(!visible)throw Error('상단 요약이 보이는 위치에 없음');return {changes:1};
 }
 export const scenarios=[
+ {name:'기능 업데이트 전 초안 보호',goal:'서버 버전이 바뀌어도 작성 중인 내용은 보관하며 빈 화면에서만 새 버전을 연다',session:ids.claude,remote:true,steps:[
+  ['입력 전에는 전환 가능',async ui=>{
+   if(!await ui.evaluate('window.maricodeCanUpdate()'))throw Error('빈 입력에서 전환이 차단됨');
+   await ui.click('#prompt');
+   await ui.type('보관할 입력');
+  }],
+  ['서버 변경을 확인하고 초안 유지',async ui=>{
+   await ui.evaluate(`const originalFetch=window.fetch.bind(window);window.checks=0;window.writes=0;
+    window.fetch=(path,opts)=>{
+     if(path==='/manifest.webmanifest'){window.checks++;return Promise.resolve(new Response('',{headers:{'X-Maricode-Version':'5.0.1'}}));}
+     if(opts?.method==='POST')window.writes++;
+     return originalFetch(path,opts);
+    };window.dispatchEvent(new Event('online'));true`);
+   await ui.wait(350);
+   if(!await ui.evaluate("window.checks===1&&!window.writes&&!window.maricodeCanUpdate()&&document.getElementById('prompt').value==='보관할 입력'"))throw Error('확인 또는 초안 보관 실패');
+  }],
+  ['초안을 비우면 새 작업 화면으로 이동',async ui=>{
+   await ui.evaluate("document.getElementById('prompt').value='';window.dispatchEvent(new Event('online'));true");
+   await ui.wait(1100);
+   if(!await ui.evaluate("location.pathname==='/workspace'&&window.checks===undefined&&typeof window.maricodeCanUpdate==='function'"))throw Error('화면 전환 실패');
+  }]
+ ]},
  {name:'AI 대화 모드',goal:'구독 확인 전·거부·해제 시 받아쓰기만 남고, 확인된 동안만 명령을 처리한다',remote:true,steps:[
   ['켜기 전에는 입력창 마이크만 표시',async ui=>{
     await ui.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});

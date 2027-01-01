@@ -3,7 +3,7 @@ import {join} from 'node:path';import {randomUUID} from 'node:crypto';
 import {loginPhase,loginPending} from '../../pilots/hapi/client-probe/login-state.mjs';
 const marker='clean-start-1.1.0.json';
 const resetJournal='app-reset.json',resetRequest='app-reset-request.json';
-const keep=new Set([marker,resetJournal,'data-format.json','web.lock','web-ownership.sqlite','web-ownership.sqlite-wal','web-ownership.sqlite-shm','web-ownership.sqlite-journal']);
+const keep=new Set([marker,resetJournal,'feature-updates','data-format.json','web.lock','web-ownership.sqlite','web-ownership.sqlite-wal','web-ownership.sqlite-shm','web-ownership.sqlite-journal']);
 const blocked=()=>Object.assign(Error('Clean start requires the previous app and official CLI work to be stopped'),{startupKind:'configuration'});
 async function info(path){try{return await lstat(path);}catch(e){if(e.code==='ENOENT')return null;throw e;}}
 async function json(path){const s=await info(path);if(!s?.isFile()||s.isSymbolicLink())throw blocked();return JSON.parse(await readFile(path,'utf8'));}

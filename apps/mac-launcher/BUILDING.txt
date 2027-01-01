@@ -1,4 +1,4 @@
-MARICODE 1.4.9 — source build
+MARICODE 1.4.10 — source build
 
 This product source archive contains only apps/mac-launcher and
 pilots/hapi/client-probe. It excludes private Git history, execution data,
@@ -22,7 +22,7 @@ different artifacts. Existing app bundles include these files under
 Contents/Resources/hapi before signing; signed releases provide the source
 archive separately. Node's license is Contents/Resources/Node-LICENSE.txt.
 
-Extract MARICODE-1.4.9-source.tar.gz into an empty directory and run from it:
+Extract MARICODE-1.4.10-source.tar.gz into an empty directory and run from it:
 
 /path/to/node/bin/node apps/mac-launcher/build.mjs /path/to/node /new/app-output /path/to/hapi-artifacts --release
 /path/to/node/bin/node apps/mac-launcher/dmg.mjs /new/app-output/Maricode.app /new/dmg-output /path/to/upstream-sources
@@ -35,6 +35,16 @@ Both output directories must not already exist. These commands build local
 artifacts; they do not install software, sign with a developer identity,
 publish a release, log in to AI accounts or modify application data.
 DMG packaging ad-hoc signs a copy and includes a source archive plus hashes.
+
+For compatible feature updates, set MARICODE_FEATURE_KEY to the path of an
+owner-only Ed25519 private key file outside the source and output directories
+when running dmg.mjs. Its public key must match release-public.pem.txt.
+The packager also writes MARICODE-<version>-arm64.features.json and .gz
+(the latter ends in .features.gz). Attach both files to the same stable
+GitHub release as the matching DMG. Omit the key for DMG-only releases,
+including security policy, permission or incompatible data format changes.
+No signing key is required to build or run a local copy.
+
 For Developer ID distribution, use an existing valid Developer ID Application
 identity and an explicitly prepared notarytool keychain profile. Passwords and
 private keys are never command arguments or source files. Example (replace

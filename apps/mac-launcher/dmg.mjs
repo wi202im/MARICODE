@@ -1,3 +1,4 @@
+import {packageFeatures} from './package-features.mjs';
 import {PRODUCT_VERSION} from './version.mjs';
 import {mkdir,lstat,cp,copyFile,symlink,writeFile,readFile,rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
@@ -18,6 +19,7 @@ export async function createDmg(app,output,upstreamSources,signing){
  if(info.CFBundleName!=='Maricode'||info.CFBundleShortVersionString!==PRODUCT_VERSION||info.MARICODERelease!==true||info.CFBundleIdentifier!=='dev.maricode.desktop')throw Error('Expected matching MARICODE release bundle');
  // A fresh destination is mandatory. Do not overwrite a previous release or source app.
  await mkdir(output,{mode:0o700});
+ if(signing?.featureKey)await packageFeatures(join(app,'Contents/Resources'),output,signing.featureKey);
  if(upstreamSources)await packageUpstreamSources(resolve(upstreamSources),output);
  const stage=join(output,'stage');await mkdir(stage);
  const copy=join(stage,'Maricode.app');await cp(app,copy,{recursive:true,errorOnExist:true,force:false});
@@ -54,5 +56,5 @@ Do not run the app from the read-only disk image.
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  if(process.argv.length!==4&&process.argv.length!==5)throw Error('Usage: node dmg.mjs <built-Maricode.app> <new-output-directory> [upstream-source-directory]');
- console.log(await createDmg(process.argv[2],process.argv[3],process.argv[4],{identity:process.env.MARICODE_SIGN_IDENTITY,profile:process.env.MARICODE_NOTARY_PROFILE,keychain:process.env.MARICODE_NOTARY_KEYCHAIN}));
+ console.log(await createDmg(process.argv[2],process.argv[3],process.argv[4],{featureKey:process.env.MARICODE_FEATURE_KEY,identity:process.env.MARICODE_SIGN_IDENTITY,profile:process.env.MARICODE_NOTARY_PROFILE,keychain:process.env.MARICODE_NOTARY_KEYCHAIN}));
 }

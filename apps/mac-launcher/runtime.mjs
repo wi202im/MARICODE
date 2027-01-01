@@ -21,7 +21,7 @@ const close=server=>new Promise(resolve=>{server.closeAllConnections();server.cl
 export async function startDesktopWeb({directory,port=61192,beforeClose=async()=>{},onForwardExit=()=>{},cleanInstall=false,tailscaleStatus=readTailscaleStatus},deps={}){
  if(!isAbsolute(directory)||!Number.isInteger(port)||port<0||port>65535)throw Error('Invalid launcher configuration');
  await mkdir(directory,{recursive:true,mode:0o700});
- const ownership=await acquireRuntimeLock(directory,{remoteClear:deps.remoteClear??remoteForwardClear});
+ const ownership=deps.ownership??await acquireRuntimeLock(directory,{remoteClear:deps.remoteClear??remoteForwardClear});
  const forward=(deps.forward??createHttpsForward)({onExit:onForwardExit});let remoteBusy=false;
  let stage='format';
  let web,unconfiguredHub,backend,desktopAccess,connecting=false,closed=false,closing=null;
@@ -53,6 +53,10 @@ export async function startDesktopWeb({directory,port=61192,beforeClose=async()=
   const voiceUpdates=deps.voiceUpdates??createVoiceUpdates({cache:join(directory,'voice-v2.json')});
   web=createServer({voiceUpdates,cleanStart:cleanStart.reset,appReset:{reset:reset.reset,requested:()=>appResetRequested(directory),request:()=>requestAppReset(directory),cancel:()=>cancelAppReset(directory)},origins,desktopAccess,pairing:backend?createPairing({authenticate:()=>backend.authenticate()}):undefined,deviceLogins:backend?createDeviceLogins({path:join(directory,'device-logins.json'),authenticate:()=>backend.authenticate()}):undefined,...(backend?{upstream:backend.upstream,accountConfig:backend.accountConfig,runnerService:backend.runnerService}:{upstream:`http://127.0.0.1:${unconfiguredHub.address().port}`}),sessions:[],environmentPath:join(directory,'environment.json')});
   await new Promise((resolve,reject)=>{web.once('error',reject);web.listen(port,'127.0.0.1',resolve);});
+  if(deps.features?.trial){
+   await deps.health('http://127.0.0.1:'+web.address().port,deps.features.version,environment.roles.local);
+   deps.features.confirm();
+  }
   // Check the public, signed assets only. Local startup never waits for GitHub or contacts Gemini.
   if(backend&&environment.roles.server)void voiceUpdates.check().catch(()=>{});
   async function startRemote(expected,prepare=false){
@@ -87,33 +91,88 @@ export async function startDesktopWeb({directory,port=61192,beforeClose=async()=
   async connect(){
    if(closed||closing||connecting||!desktopAccess)throw Error('Local backend unavailable');
    connecting=true;try{await desktopAccess.prepare(`http://127.0.0.1:${web.address().port}`);}finally{connecting=false;}
-  },async close(){
+  },async close({apply=null}={}){
    if(closed)return;
    if(remoteBusy)throw Error('Remote operation pending');
    if(connecting)throw Error('Local connection preparation pending');
    if(closing)return closing;
    closing=(async()=>{
+    if(apply){
+     if(!deps.features||await appResetRequested(directory))throw Error('Update unavailable');
+     deps.features.checkPending(apply);
+     web.beginUpdate();
+    }
     // A denied or unknown shutdown must leave the UI available for recovery.
     await beforeClose();
-    await backend?.close();await forward.stop();ownership.remoteStopped();await desktopAccess?.close();
-    await close(web);if(unconfiguredHub)await close(unconfiguredHub);await ownership.release();closed=true;
+    await backend?.close({updating:!!apply});await forward.stop();ownership.remoteStopped();await desktopAccess?.close();
+    await close(web);if(unconfiguredHub)await close(unconfiguredHub);
+    try{deps.features?.shutdown();}catch{process.stdout.write('FEATURE_UNAVAILABLE\n');}
+    await ownership.release();closed=true;
    })();
-   try{await closing;}finally{closing=null;}
+   try{await closing;}finally{if(apply&&!closed)web.cancelUpdate();closing=null;}
   }};
  }catch(error){error.startupKind=error.code==='EADDRINUSE'?'port':stage;if(web?.listening)await close(web);if(unconfiguredHub?.listening)await close(unconfiguredHub);try{await backend?.close();}catch{error.cleanupUnconfirmed=true;}if(!error.cleanupUnconfirmed)await ownership.release();else error.startupKind='cleanup';throw error;}
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- let runtime;
- try{
-  runtime=await startDesktopWeb({directory:process.argv[2],port:Number(process.argv[3]??61192),cleanInstall:process.argv[4]==='--clean-start-1.1.0',onForwardExit:()=>process.stdout.write('REMOTE_UNKNOWN\n')});
+export async function runRuntime(deps={}){
+  const runtime=await startDesktopWeb({directory:process.argv[2],port:Number(process.argv[3]??61192),cleanInstall:process.argv[4]==='--clean-start-1.1.0',onForwardExit:()=>process.stdout.write('REMOTE_UNKNOWN\n')},deps);
+  const {features}=deps;
+  if(features){
+   process.stdout.write('FEATURE_CURRENT '+features.version+'\n');
+   if(features.reverted||features.blocked)process.stdout.write('FEATURE_REVERTED '+(features.blocked??'')+'\n');
+   if(features.pending)process.stdout.write('FEATURE_READY '+features.pending+'\n');
+  }
   if(runtime.appReset)process.stdout.write('APP_RESET\n');
   // Only the Mac app reads this pipe; it opens the setup page with the key in the URL fragment.
   process.stdout.write('SETUP_KEY '+runtime.setupKey+'\n');
   process.stdout.write('READY '+runtime.url+'\n');
   if(runtime.remoteStarting)process.stdout.write('REMOTE_STARTING\n');
   void runtime.remoteStartup.then(result=>{if(result!==null)process.stdout.write(result?'REMOTE_ON\n':runtime.remotePhase==='unknown'?'REMOTE_UNKNOWN\n':'REMOTE_FAILED\n');});
-  let stopping=false;const stop=async()=>{if(stopping)return;stopping=true;try{await runtime.close();process.exit(0);}catch{stopping=false;process.stdout.write('STOP_BLOCKED\n');}};
-  process.stdin.setEncoding('utf8');let input='';process.stdin.on('data',chunk=>{input+=chunk;let i;while((i=input.indexOf('\n'))!==-1){const command=input.slice(0,i);input=input.slice(i+1);if(command==='quit')void stop();else if(/^remote-prepare [a-f0-9-]{36}$/.test(command)&&!stopping){const request=command.slice(15);void runtime.prepareRemote().then(()=>process.stdout.write('REMOTE_ON\nPAIRING_READY '+request+'\n'),()=>process.stdout.write((runtime.remotePhase==='running'?'REMOTE_ON\n':runtime.remotePhase==='unknown'?'REMOTE_UNKNOWN\n':'REMOTE_FAILED\n')+'PAIRING_FAILED '+request+'\n'));}else if(command.startsWith('remote-start ')&&!stopping)void runtime.startRemote(command.slice(13)).then(()=>process.stdout.write('REMOTE_ON\n'),()=>process.stdout.write(runtime.remotePhase==='unknown'?'REMOTE_UNKNOWN\n':'REMOTE_FAILED\n'));else if(command==='remote-stop'&&!stopping)void runtime.stopRemote().then(()=>process.stdout.write('REMOTE_OFF\n'),()=>process.stdout.write('REMOTE_UNKNOWN\n'));else if(command==='connect'&&!stopping)void runtime.connect().then(()=>process.stdout.write('CONNECT_READY\n'),()=>process.stdout.write('CONNECT_FAILED\n'));}if(input.length>1024)input='';});process.stdin.on('end',()=>void stop());process.stdin.resume();
+  let stopping=false,input='';
+  const emit=line=>process.stdout.write(line+'\n');
+  const stop=async(apply=null)=>{
+   if(stopping)return;
+   stopping=true;
+   try{await runtime.close({apply});process.exit(0);}
+   catch{stopping=false;emit('STOP_BLOCKED');}
+  };
+  const remoteFailure=()=>runtime.remotePhase==='unknown'?'REMOTE_UNKNOWN':'REMOTE_FAILED';
+  function handleCommand(command){
+   if(stopping)return;
+   if(command==='quit'){void stop();return;}
+   if(features&&/^feature-prepare [0-9.]+$/.test(command)){
+    const version=command.slice('feature-prepare '.length);
+    const ready=()=>emit('FEATURE_READY '+version);
+    if(features.pending===version)ready();
+    else void features.prepare(version).then(ready,e=>emit(e.code==='HOST_UPDATE'?'FEATURE_HOST':'FEATURE_FAILED'));
+   }else if(features&&/^feature-apply [0-9.]+$/.test(command)){
+    void stop(command.slice('feature-apply '.length));
+   }else if(/^remote-prepare [a-f0-9-]{36}$/.test(command)){
+    const request=command.slice(15);
+    void runtime.prepareRemote().then(
+     ()=>emit('REMOTE_ON\nPAIRING_READY '+request),
+     ()=>emit((runtime.remotePhase==='running'?'REMOTE_ON':remoteFailure())+'\nPAIRING_FAILED '+request)
+    );
+   }else if(command.startsWith('remote-start ')){
+    void runtime.startRemote(command.slice(13)).then(()=>emit('REMOTE_ON'),()=>emit(remoteFailure()));
+   }else if(command==='remote-stop'){
+    void runtime.stopRemote().then(()=>emit('REMOTE_OFF'),()=>emit('REMOTE_UNKNOWN'));
+   }else if(command==='connect'){
+    void runtime.connect().then(()=>emit('CONNECT_READY'),()=>emit('CONNECT_FAILED'));
+   }
+  }
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data',chunk=>{
+   input+=chunk;let i;
+   while((i=input.indexOf('\n'))!==-1){
+    const command=input.slice(0,i);input=input.slice(i+1);handleCommand(command);
+   }
+   if(input.length>1024)input='';
+  });
+  process.stdin.on('end',()=>void stop());
+  process.stdin.resume();
   process.on('SIGTERM',()=>void stop());process.on('SIGINT',()=>void stop());
- }catch(error){process.stderr.write(error.startupKind==='transition'?'Clean start did not complete. Close previous work and resume the recorded transition.\n':'Launcher could not start. Existing data was preserved.\n');process.exitCode=({locked:21,port:22,format:23,configuration:24,cleanup:25,backend:26,storage:27,transition:28})[error.startupKind]??1;}
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ try{await runRuntime();}
+ catch(error){process.stderr.write(error.startupKind==='transition'?'Clean start did not complete. Close previous work and resume the recorded transition.\n':'Launcher could not start. Existing data was preserved.\n');process.exitCode=({locked:21,port:22,format:23,configuration:24,cleanup:25,backend:26,storage:27,transition:28})[error.startupKind]??1;}
 }

@@ -51,7 +51,7 @@ export function createAttachmentComposer({form,prompt,context,upload,changed,not
    remove.onclick=()=>{if(context().id!==owner||context().busy||context().pending)return;if(entry.preview)URL.revokeObjectURL(entry.preview);drafts.set(owner,entries().filter(e=>e!==entry));changed();};card.append(remove);list.append(card);
   }
  }
- return {render,clear,clearAll(){for(const id of drafts.keys())clear(id);},get count(){return entries().length;},get uncertain(){return entries().some(e=>e.state==='unknown');},metadata(){if(entries().some(e=>e.state!=='ready'))throw Error('첨부 업로드 상태를 확인해 주세요.');return entries().map(e=>e.metadata);},
+ return {render,clear,clearAll(){for(const id of drafts.keys())clear(id);},get hasDrafts(){return [...drafts.values()].some(items=>items.length);},get count(){return entries().length;},get uncertain(){return entries().some(e=>e.state==='unknown');},metadata(){if(entries().some(e=>e.state!=='ready'))throw Error('첨부 업로드 상태를 확인해 주세요.');return entries().map(e=>e.metadata);},
   async prepare(){const id=context().id,selected=entries();
    for(const entry of selected){
     if(context().id!==id)throw Error('전송 대상이 바뀌었습니다.');if(entry.state==='ready')continue;if(entry.state!=='local'&&entry.state!=='retry')throw Error('첨부 결과가 미확인입니다. 자동으로 다시 업로드하지 않습니다.');

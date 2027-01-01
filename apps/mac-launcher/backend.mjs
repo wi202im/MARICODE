@@ -44,10 +44,15 @@ async function setAsideEmptyHubIdentity(home){
  if(!info.isFile()||info.size!==0)return;
  await link(file,join(home,`hub-id.json.empty-${Date.now()}-${randomBytes(4).toString('hex')}`));await unlink(file);
 }
-async function checkIdle({upstream,token,directory}){
+export function idleForUpdate(sessions){
+ return Array.isArray(sessions)&&sessions.every(s=>s?.active===false&&!s.thinking&&!s.resumeUnconfirmed&&
+  !s.pendingRequestsCount&&!Object.keys(s.agentState?.requests??{}).length);
+}
+async function checkIdle({upstream,token,directory,updating=false}){
  const request=async(path,body)=>{const r=await fetch(upstream+path,{method:body?'POST':'GET',headers:{'content-type':'application/json',...(body?{}:{authorization:'Bearer '+bearer})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(3000)});if(!r.ok)throw Error('Hub shutdown status unavailable');return r.json();};
  const {token:bearer}=await request('/api/auth',{accessToken:token});if(typeof bearer!=='string'||!bearer)throw Error('Hub authentication unavailable');
- const data=await request('/api/sessions');if(!Array.isArray(data.sessions)||data.sessions.some(s=>s.active))throw Error('Active sessions must finish before shutdown');
+ const data=await request('/api/sessions');
+ if(updating?!idleForUpdate(data.sessions):!Array.isArray(data.sessions)||data.sessions.some(s=>s.active))throw Error('Active sessions must finish before shutdown');
  let files;try{files=await readdir(join(directory,'runner','tasks'));}catch(e){if(e.code==='ENOENT')return;throw e;}
  for(const f of files.filter(f=>/^[a-f0-9-]{36}\.json$/.test(f)))if(JSON.parse(await readFile(join(directory,'runner','tasks',f),'utf8')).state!=='created')throw Error('Unconfirmed task remains');
 }
@@ -70,12 +75,12 @@ export async function startBackend({directory,binary,accountConfig,port=61193,ow
   if(closing||closed)throw Error('Backend unavailable');
   const r=await fetch(upstream+'/api/auth',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({accessToken:token}),redirect:'error',signal:AbortSignal.timeout(5000)});
   if(!r.ok)throw Error('Authentication unavailable');const result=await r.json();if(typeof result.token!=='string'||!result.token)throw Error('Invalid authentication');return result.token;
- },async close(){
+ },async close({updating=false}={}){
   if(closed)return;if(mutating)throw Error('Runner operation pending');if(closing)throw Error('Backend is closing');closing=true;
   try{
    const status=await service.status();
    if(!['unprepared','prepared','running','exited'].includes(status.phase))throw Error('Runner ownership or operation is unconfirmed');
-   await idle({upstream,token,directory});await service.close();await hub.close();closed=true;
+   await idle({upstream,token,directory,updating});await service.close();await hub.close();closed=true;
   }finally{closing=false;}
  }};
 }

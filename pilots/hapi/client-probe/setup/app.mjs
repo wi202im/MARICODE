@@ -163,3 +163,6 @@ async function resetRequest(body){const r=await fetch('/api/environment/reset',{
 $('app-reset-confirm').oninput=renderReset;
 $('app-reset-request').onclick=()=>action(async()=>{await resetRequest({confirm:$('app-reset-confirm').value.trim()});$('app-reset-confirm').value='';renderReset();});
 $('app-reset-cancel').onclick=()=>action(async()=>{await resetRequest({cancel:true});$('app-reset-status').textContent='초기화 예약을 취소했습니다.';renderReset();});
+
+window.maricodeCanUpdate=()=>!!state&&!busy&&!state.resetRequested&&$('server').checked===state.roles.server&&
+ !$('app-reset-confirm').value&&!document.querySelector('dialog[open]');

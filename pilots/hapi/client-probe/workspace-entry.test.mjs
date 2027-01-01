@@ -92,3 +92,20 @@ test('device selection survives a new app window, remains server scoped, and pre
  assert.equal(readWorkspaceSession(denied,denied,'server-a'),null);
  assert.equal(workspaceSelection([{id:'one'},{id:'two'}],'#session=two',readWorkspaceSession(storage(),disk,'server-a')),'two');
 });
+
+test('a version switch preserves other chat drafts and uncertain requests',async()=>{
+ const {createChatDrafts,updateBlocked}=await import('./workspace-entry.mjs');
+ const chats=createChatDrafts();
+ chats.save('earlier',{text:'unsent'});
+ assert.equal(chats.hasOther('current'),true);
+ assert.equal(chats.hasOther('earlier'),false);
+ chats.save('earlier',{text:''});
+ assert.equal(chats.hasOther('current'),false);
+ assert.equal(updateBlocked({pending:false,keys:['maricode-project']}),false);
+ for(const key of ['hapi-permission-pending:one','hapi-d1-pending:another','hapi-settings-pending:one','hapi-trial-new-task','maricode-desktop-draft']){
+  assert.equal(updateBlocked({keys:[key]}),true,key);
+ }
+ for(const reason of ['pending','unsaved','draft','attachments','busy','voice','dialog']){
+  assert.equal(updateBlocked({[reason]:true,keys:[]}),true,reason);
+ }
+});
