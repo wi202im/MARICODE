@@ -2,9 +2,11 @@
 
 A Mac workspace for Claude, Codex and Gemini (Antigravity) coding sessions, with a remote web client.
 
-**Maricode 1.4.8** [Download the Apple Silicon Mac DMG](https://github.com/wi202im/MARICODE/releases/download/v1.4.8/MARICODE-1.4.8-arm64.dmg) or see the [release notes, sources and checksums](https://github.com/wi202im/MARICODE/releases/tag/v1.4.8). HAPI 0.37.2 and Node are included.
+**Maricode 1.4.9** [Download the Apple Silicon Mac DMG](https://github.com/wi202im/MARICODE/releases/download/v1.4.9/MARICODE-1.4.9-arm64.dmg) or see the [release notes, sources and checksums](https://github.com/wi202im/MARICODE/releases/tag/v1.4.9). HAPI 0.37.2 and Node are included.
 
-**1.4.8 update** Disconnecting a device now ends its active connections. You can restart a login after closing its window. AI conversation mode reports how many sessions have an unknown status when listing approvals or work in progress. Saving a file preserves its byte order mark. Finish active work and quit the previous app before replacing it.
+**1.4.9 access change** New sessions, including handoffs, start with per-tool approvals skipped. An agent can edit files and run commands without prompting. To require review, change Access in the composer before sending the first instruction. Existing and imported sessions keep their access settings.
+
+In Claude and Codex sessions, type `@` to reference another conversation and ask the agent to delegate work. The sidebar shows who is waiting and who is working. Registered projects can share runners, and branch changes check for active work across runners.
 
 
 App, menu and Dock names use **Maricode**; the native title bar displays the installed version. HAPI corresponding source is provided as a separate release attachment, with licenses and notices retained inside the app.
