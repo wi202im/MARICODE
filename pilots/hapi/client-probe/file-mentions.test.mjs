@@ -27,3 +27,23 @@ test('a session entry inserts its reference instead of an @path',async()=>{
  const f=fake();createFileMentions({input:f.input,list:f.list,delay:0,search:async()=>[{fileName:'결제',filePath:'대화',fullPath:'id',insert:'[결제](/sessions/id)'}]});
  f.type('이어서 @결');await new Promise(r=>setTimeout(r,5));f.key('Enter');assert.equal(f.input.value,'이어서 [결제](/sessions/id) ');
 });
+
+test('rapid mention edits discard stale buttons and block Enter while the new list is pending',async()=>{
+ const f=fake();let next;
+ const item=term=>({fileName:term,fullPath:term,insert:'['+term+'](/sessions/'+term+')'});
+ createFileMentions({input:f.input,list:f.list,search:async term=>[item(term)],setTimer:fn=>{next=fn;},clearTimer:()=>{}});
+ f.type('@A');await next();const old=f.list.children[0];
+ f.type('@A-2');
+ assert.equal(f.key('Enter').prevented,true);assert.equal(f.input.value,'@A-2');
+ assert.equal(f.list.hidden,true);
+ old.onclick();assert.equal(f.input.value,'@A-2');
+ await next();f.key('Enter');assert.equal(f.input.value,'[A-2](/sessions/A-2) ');
+});
+test('a late lookup cannot reopen a cancelled or moved mention',async()=>{
+ const f=fake();let next,finish;
+ createFileMentions({input:f.input,list:f.list,search:()=>new Promise(resolve=>{finish=resolve;}),setTimer:fn=>{next=fn;},clearTimer:()=>{}});
+ for(const cancel of [()=>f.type('끝'),()=>f.key('Escape'),()=>{f.input.selectionStart=2;}]){
+  f.type('@a @b');const pending=next();cancel();
+  finish([{fileName:'b',fullPath:'b'}]);await pending;assert.equal(f.list.hidden,true);
+ }
+});

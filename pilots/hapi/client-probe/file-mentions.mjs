@@ -10,11 +10,18 @@ export function insertMention(text,caret,query,path,reference='@'+path){
  return {text:before+insert+after,caret:before.length+insert.length};
 }
 export function createFileMentions({input,list,search,delay=150,setTimer=setTimeout,clearTimer=clearTimeout}){
- let items=[],active=0,serial=0,timer=null,query=null;
+ let items=[],active=0,timer=null,query=null,pending=false;
  const doc=input.ownerDocument;
- function close(){items=[];if(!list.hidden&&list.dataset.owner==='mention'){list.hidden=true;list.replaceChildren();}input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');}
+ const current=()=>mentionQuery(input.value,input.selectionStart??input.value.length);
+ function matches(now){return query&&query.start===now?.start&&query.term===now.term;}
+ function close(){
+  clearTimer(timer);query=null;pending=false;items=[];
+  if(list.dataset.owner!=='mention')return;
+  list.hidden=true;list.replaceChildren();input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');
+ }
  function choose(item){
-  const caret=input.selectionStart??input.value.length,now=mentionQuery(input.value,caret);if(!now){close();return;}
+  if(!items.includes(item))return;
+  const caret=input.selectionStart??input.value.length,now=current();if(!matches(now)){close();return;}
   const next=insertMention(input.value,caret,now,item.fullPath,item.insert);input.value=next.text;input.setSelectionRange?.(next.caret,next.caret);
   input.dispatchEvent(new Event('input',{bubbles:true}));close();input.focus();
  }
@@ -27,19 +34,33 @@ export function createFileMentions({input,list,search,delay=150,setTimer=setTime
   list.hidden=false;input.setAttribute('aria-expanded','true');input.setAttribute('aria-activedescendant','mention-option-'+active);
  }
  function update(){
-  query=mentionQuery(input.value,input.selectionStart??input.value.length);clearTimer(timer);
-  if(!query){close();return;}
-  const ticket=++serial,term=query.term;
-  timer=setTimer(async()=>{try{const files=await search(term);if(ticket!==serial)return;items=(files??[]).filter(f=>typeof f?.fullPath==='string').slice(0,12);active=0;render();}catch{if(ticket===serial)close();}},delay);
+  close();query=current();if(!query)return;
+  const ticket=query;pending=true;
+  timer=setTimer(async()=>{
+   try{
+    const files=await search(ticket.term);
+    if(ticket!==query)return;
+    if(!matches(current())){close();return;}
+    pending=false;items=(files??[]).filter(f=>typeof f?.fullPath==='string').slice(0,12);active=0;render();
+   }catch{if(ticket===query)close();}
+  },delay);
  }
  input.addEventListener('input',update);
- input.addEventListener('blur',()=>setTimeout(close,100));
+ input.addEventListener('blur',()=>{const ticket=query;setTimeout(()=>{if(query===ticket)close();},100);});
  // Registered before the Enter-to-send binding, which skips events this handler already handled.
  input.addEventListener('keydown',e=>{
-  if(list.hidden||list.dataset.owner!=='mention'||!items.length||e.isComposing||e.keyCode===229)return;
+  if(e.isComposing||e.keyCode===229||!query)return;
+  if(pending){
+   if(!matches(current())){close();return;}
+   // An Enter meant to select a suggestion must not send the half-typed command.
+   if((e.key==='Enter'&&!e.shiftKey)||e.key==='Tab')e.preventDefault();
+   if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();}
+   return;
+  }
+  if(list.hidden||list.dataset.owner!=='mention'||!items.length)return;
   if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();active=(active+(e.key==='ArrowDown'?1:items.length-1))%items.length;render();}
   else if((e.key==='Enter'&&!e.shiftKey)||e.key==='Tab'){e.preventDefault();choose(items[active]);}
   else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();}
  });
- return {reset(){serial++;clearTimer(timer);close();}};
+ return {reset:close};
 }
